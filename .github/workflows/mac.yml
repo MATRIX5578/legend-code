@@ -19,9 +19,11 @@ jobs:
           J=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" $API)
           url() { echo "$J" | python3 -c "import json,sys,re;a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-$V\.\d+\+\d+-$1-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])];print(a[0])"; }
           mkdir -p work && cd work
-          unzip -q ../mac/Legend-Code-Mac.zip
           A="Legend-Code-Mac/Legend Code.app/Contents"
-          rm -rf "$A/Resources/python-"*
+          mkdir -p "$A/MacOS" "$A/Resources"
+          cp ../macbuild/skeleton/Info.plist "$A/Info.plist"
+          cp ../macbuild/skeleton/legend_code.icns "$A/Resources/"
+          cp ../macbuild/skeleton/guide.html "Legend-Code-Mac/اقرأني - How to install.html"
           for arch in aarch64 x86_64; do
             curl -fsSL "$(url $arch)" -o py.tgz
             mkdir -p p && tar -xzf py.tgz -C p
