@@ -48,7 +48,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 21                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 22                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -656,7 +656,8 @@ STR_AR.update({"Tools": "أدوات", "Sort lines": "ترتيب الأسطر", "
                "Could not do that": "ما قدرت أسويها", "Nothing to change": "ما فيه شي يتغير", "Lines": "الأسطر", "Words": "الكلمات", "Characters": "الحروف",
                "Save the file first": "احفظ الملف أول", "Expressive (strongest)": "قوية (الأقوى)"})
 STR_AR.update({"Custom colour…": "لون مخصص…", "Custom colour": "لون مخصص"})
-STR_AR.update({"Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
+STR_AR.update({"Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)": "نسخة بايثون عندك أجدد من اللي يدعمها %s - صرت أستخدم بايثون 3.12 اللي داخل Legend Code (تقدر تغيّره من الإعدادات > Python)",
+               "Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
                "Could not install %s": "ما قدرت أثبّت %s", "%s installed - running again": "تم تثبيت %s - أشغّل الكود من جديد",
                "No C/C++ compiler yet - install it with one click": "ما فيه مترجم C/C++ - ثبّته بضغطة وحدة",
                "Finding the latest C++ compiler…": "أدور على آخر نسخة من مترجم C++…", "Downloading C++ compiler… %d%%": "تحميل مترجم C++… %d%%",
@@ -8510,8 +8511,24 @@ class App:
 
         def work(box):
             box["msg"] = tr("Installing %s…") % pkg
-            r = subprocess.run([py, "-m", "pip", "install", "--user", pkg], capture_output=True, text=True,
-                               creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0, timeout=600)
+            # pygame has no ready build for the newest Pythons; pygame-ce is the maintained drop-in (same 'import pygame')
+            for name in ([pkg, "pygame-ce"] if pkg == "pygame" else [pkg]):
+                box["msg"] = tr("Installing %s…") % name
+                r = subprocess.run([py, "-m", "pip", "install", "--user", "--prefer-binary", name], capture_output=True, text=True,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0, timeout=600)
+                if r.returncode == 0:
+                    break
+            if r.returncode != 0:
+                # the installed Python is too new for this package (no ready build): use Legend Code's own Python 3.12
+                me = os.path.abspath(globals().get("__file__") or "")
+                rt = os.path.join(os.path.dirname(os.path.dirname(me)), "runtime", "python.exe")
+                if IS_WIN and os.path.isfile(rt) and os.path.abspath(rt) != os.path.abspath(py):
+                    for name in (["pygame-ce", pkg] if pkg == "pygame" else [pkg]):
+                        box["msg"] = tr("Installing %s…") % name
+                        r = subprocess.run([rt, "-m", "pip", "install", "--prefer-binary", name], capture_output=True, text=True,
+                                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=600)
+                        if r.returncode == 0:
+                            return rt
             if r.returncode != 0:
                 raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:160] if (r.stderr or r.stdout).strip() else "pip failed")
             return True
@@ -8520,7 +8537,12 @@ class App:
             if isinstance(res, Exception):
                 self.toast(tr("Could not install %s") % pkg + ": " + str(res), "error", 8000)
             else:
-                self.toast(tr("%s installed - running again") % pkg, "success")
+                if isinstance(res, str):                     # switched to the built-in Python 3.12
+                    self.cfg["python"] = res
+                    self.toolchain(force=True)
+                    self.toast(tr("Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)") % pkg, "info", 8000)
+                else:
+                    self.toast(tr("%s installed - running again") % pkg, "success")
                 self.run_current()
         self._bg_job(tr("Installing %s…") % pkg, work, done)
 
