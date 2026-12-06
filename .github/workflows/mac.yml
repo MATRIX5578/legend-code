@@ -1,0 +1,58 @@
+name: Build and test Mac app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["macbuild/**", "release/version.json", ".github/workflows/mac.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Legend Code.app with Python inside (Apple Silicon + Intel)
+        run: |
+          set -e
+          V=3.12
+          API=https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest
+          J=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" $API)
+          url() { echo "$J" | python3 -c "import json,sys,re;a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-$V\.\d+\+\d+-$1-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])];print(a[0])"; }
+          mkdir -p work && cd work
+          unzip -q ../mac/Legend-Code-Mac.zip
+          A="Legend-Code-Mac/Legend Code.app/Contents"
+          rm -rf "$A/Resources/python-"*
+          for arch in aarch64 x86_64; do
+            curl -fsSL "$(url $arch)" -o py.tgz
+            mkdir -p p && tar -xzf py.tgz -C p
+            dst=$([ $arch = aarch64 ] && echo arm64 || echo x86_64)
+            mv p/python "$A/Resources/python-$dst"; rm -rf p py.tgz
+            rm -rf "$A/Resources/python-$dst/lib/python$V/test" "$A/Resources/python-$dst/lib/python$V/idlelib/idle_test"
+          done
+          cp ../release/legend_code_main.py "$A/Resources/legend_code_main.py"
+          cp ../macbuild/LegendCode "$A/MacOS/LegendCode"; chmod +x "$A/MacOS/LegendCode"
+          cp ../macbuild/install-mac.sh Legend-Code-Mac/install.sh; chmod +x Legend-Code-Mac/install.sh
+          /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$A/Info.plist" || true
+          codesign --force --deep -s - "Legend-Code-Mac/Legend Code.app"
+          ditto -c -k --keepParent Legend-Code-Mac ../Legend-Code-Mac.zip
+          ls -la ..
+      - name: Test on this Mac (Apple Silicon)
+        run: |
+          set -e
+          mkdir -p shots; export LEGEND_SHOTS="$PWD/macbuild/smoke_steps.py" LEGEND_SHOTS_OUT="$PWD/shots" HOME="$PWD/home"
+          mkdir -p "$HOME"; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > "$HOME/.legend_ide.json"
+          "work/Legend-Code-Mac/Legend Code.app/Contents/MacOS/LegendCode" & PID=$!
+          for i in $(seq 1 40); do [ -f shots/OK ] && break; sleep 1; done
+          sleep 3; kill $PID 2>/dev/null || true
+          cat "$HOME/Library/Logs/LegendCode.log" || true; cat shots/error.txt 2>/dev/null || true
+          test -f shots/OK
+      - name: Test Intel Python under Rosetta
+        run: |
+          arch -x86_64 "work/Legend-Code-Mac/Legend Code.app/Contents/Resources/python-x86_64/bin/python3" -c "import tkinter, ssl, sqlite3; print('intel python ok', tkinter.TkVersion)"
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-test, path: "shots/*.png" }
+      - name: Publish to latest release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          TAG=$(gh release view --json tagName -q .tagName)
+          gh release upload "$TAG" Legend-Code-Mac.zip macbuild/install-mac.sh --clobber
