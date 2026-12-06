@@ -54,5 +54,6 @@ jobs:
       - name: Publish to latest release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          TAG=$(gh release view --json tagName -q .tagName)
+          TAG="v3.0.$(python3 -c "import json;print(json.load(open('release/version.json'))['build'])")"
+          for i in $(seq 1 30); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
           gh release upload "$TAG" Legend-Code-Mac.zip macbuild/install-mac.sh --clobber

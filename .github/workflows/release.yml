@@ -17,5 +17,5 @@ jobs:
           BUILD=$(python3 -c "import json;print(json.load(open('release/version.json'))['build'])")
           TAG="v3.0.$BUILD"
           NOTES="$(cat release/NOTES.md 2>/dev/null || echo "Legend Code build $BUILD")"
-          gh release create "$TAG" release/*.zip release/*.py release/*.json release/*.png \
+          gh release create "$TAG" release/Legend-Code-Windows.zip release/*.py release/*.json release/*.png \
             --title "Legend Code 3.0 (build $BUILD)" --notes "$NOTES" --latest
