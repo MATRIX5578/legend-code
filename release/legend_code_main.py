@@ -48,7 +48,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 23                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 24                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -154,7 +154,7 @@ def ease_out_expo(p):
     return 1.0 if p >= 1 else 1 - 2 ** (-10 * p)
 
 
-def ease_out_back(p, k=1.55):
+def ease_out_back(p, k=1.15):
     """Overshoots a little and settles: the 'spring' feel of the Expressive animation style."""
     p -= 1
     return 1 + (k + 1) * p ** 3 + k * p ** 2
@@ -656,6 +656,7 @@ STR_AR.update({"Tools": "أدوات", "Sort lines": "ترتيب الأسطر", "
                "Could not do that": "ما قدرت أسويها", "Nothing to change": "ما فيه شي يتغير", "Lines": "الأسطر", "Words": "الكلمات", "Characters": "الحروف",
                "Save the file first": "احفظ الملف أول", "Expressive (strongest)": "قوية (الأقوى)"})
 STR_AR.update({"Custom colour…": "لون مخصص…", "Custom colour": "لون مخصص"})
+STR_AR.update({"About Legend Code": "عن Legend Code", "OK": "تمام"})
 STR_AR.update({"Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)": "نسخة بايثون عندك أجدد من اللي يدعمها %s - صرت أستخدم بايثون 3.12 اللي داخل Legend Code (تقدر تغيّره من الإعدادات > Python)",
                "Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
                "Could not install %s": "ما قدرت أثبّت %s", "%s installed - running again": "تم تثبيت %s - أشغّل الكود من جديد",
@@ -2892,6 +2893,10 @@ def show_window(w, x, y, dy=-8, ms=150):
         ease = ease_out
         if a is not None and a.on and a.cfg.get("anim_level") == "expressive":
             dy, ease = dy * 2.2, ease_out_back
+        if a is not None and a.on and IS_MAC:
+            w.geometry("+%d+%d" % (x, y))
+            w.deiconify()
+            return
         if a is not None and a.on:
             w.attributes("-alpha", 0.0)
             w.geometry("+%d+%d" % (x, y + dy))
@@ -2972,7 +2977,7 @@ class SmoothWheel:
         now = time.perf_counter()
         dt = min(now - self.last, 0.05)
         self.last = now
-        move = self.pending if abs(self.pending) < 1.2 else self.pending * (1 - math.exp(-dt / 0.07))
+        move = self.pending if abs(self.pending) < 1.2 else self.pending * (1 - math.exp(-dt / 0.10))
         total = move + self.rem
         n = int(total)
         self.rem = total - n
@@ -7061,7 +7066,7 @@ class App:
         except tk.TclError:
             return
         fam = self.ui_font.cget("family")
-        f = tkfont.Font(family=fam, size=fs(64 if len(word) < 9 else 52), weight="normal", slant="italic" if per else "roman")
+        f = tkfont.Font(family=fam, size=(64 if len(word) < 9 else 52), weight="normal", slant="italic" if per else "roman")
         cols = [ACCENTS["orange"], ACCENTS["rose"], ACCENTS["violet"], ACCENTS["blue"], ACCENTS["cyan"], ACCENTS["green"]]
         letters = list(word) if per else [word]
         def frame(p):
@@ -7367,6 +7372,8 @@ class App:
         self.st_msg.pack(side="left", fill="x", expand=True)
         self.st_ai = Chip(self.status, "", lambda: self.open_settings("AI"), role="bar", font=f, padx=10, pady=4, tip="AI provider")
         self.st_ai.pack(side="right")
+        self.st_credit = Chip(self.status, "© حسان · MATRIX", self.show_about, role="bar", font=f, padx=10, pady=4, tip="About Legend Code")
+        self.st_credit.pack(side="right")
         self.st_tool = Chip(self.status, "", lambda: self.open_settings("C/C++"), role="bar", font=f, padx=10, pady=4, tip="Compilers found on this PC")
         self.st_tool.pack(side="right")
         self.st_lang = Chip(self.status, "Python", None, role="bar", font=f, padx=10, pady=4, tip="Language mode")
@@ -7490,11 +7497,45 @@ class App:
     def _menu_hover(self, name, chip):
         if self.popup and self.menu_name and self.menu_name != name:
             self.open_menu(name, chip)
+            return
+        if not self.popup:                       # hover to open: a short pause so passing over the bar doesn't pop menus
+            self._menu_hover_job = self.root.after(140, lambda: self._menu_hover_open(name, chip))
+
+    def show_about(self):
+        th = self.theme
+        w = tk.Toplevel(self.root)
+        w.title(tr("About Legend Code"))
+        w.configure(bg=th["bg"])
+        w.transient(self.root)
+        w.resizable(False, False)
+        fam = self.ui_font.cget("family")
+        tk.Label(w, text="Legend Code", font=(fam, fs(24), "bold"), bg=th["bg"], fg=th["accent"]).pack(padx=40, pady=(28, 2))
+        tk.Label(w, text="%s · build %d" % (VERSION, APP_BUILD), font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack()
+        tk.Label(w, text=visual("صُنع بواسطة حسان") + "  ·  MATRIX", font=(fam, fs(13)), bg=th["bg"], fg=th["fg"]).pack(pady=(16, 2))
+        tk.Label(w, text="© 2026 MATRIX5578 — github.com/MATRIX5578/legend-code", font=(fam, fs(9)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(pady=(0, 18))
+        Btn(w, "OK", w.destroy, kind="primary", role="bg", height=28, padx=18).pack(pady=(0, 22))
+        w.bind("<Escape>", lambda e: w.destroy())
+        self.root.update_idletasks()
+        w.update_idletasks()
+        w.geometry("+%d+%d" % (self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_reqwidth()) // 2,
+                               self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_reqheight()) // 3))
+
+    def _menu_hover_open(self, name, chip):
+        try:
+            x, y = self.root.winfo_pointerxy()
+            inside = chip.winfo_rootx() <= x < chip.winfo_rootx() + chip.winfo_width() and chip.winfo_rooty() <= y < chip.winfo_rooty() + chip.winfo_height()
+        except tk.TclError:
+            return
+        if inside and not self.popup:
+            self.open_menu(name, chip)
 
     def open_menu(self, name, chip):
         if self.popup and self.menu_name == name:
+            if time.perf_counter() - getattr(self, "_menu_opened_at", 0) < 0.9:   # opened by hover a moment ago: a click keeps it
+                return
             self.close_popup()
             return
+        self._menu_opened_at = time.perf_counter()
         items = self.menu_items(name)
 
         def unpin(chip=chip):
@@ -7659,7 +7700,7 @@ class App:
                     ("Insert date and time", "", lambda: ed(lambda e: e.text.insert("insert", time.strftime("%Y-%m-%d %H:%M")))),
                     ("File statistics", "", self._stats),
                     ("Open file location", "", self._reveal_file)]
-        return [("Keyboard Shortcuts", "", self.show_help), ("Command Palette", "Ctrl+Shift+P", self.palette),
+        return [("About Legend Code", "", self.show_about), None, ("Keyboard Shortcuts", "", self.show_help), ("Command Palette", "Ctrl+Shift+P", self.palette),
                 ("Home Page", "", self.show_home), None,
                 ("Open crash log", "", self.open_crash_log), ("About Legend Code", "", self.about)]
 
@@ -9525,11 +9566,28 @@ class ScrollFrame(tk.Frame):
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.win, width=e.width))
         self.sw = SmoothWheel(self.canvas, "canvas", bind=False)
-        self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", self._wheel))
-        self.canvas.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
-        self.inner.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", self._wheel))
+        # Bound on the window itself (every child passes its events up there), so the wheel and the trackpad work over
+        # any row, field or label - not only while the pointer happens to sit on the bare background.
+        top = self.winfo_toplevel()
+        top.bind("<MouseWheel>", self._wheel, add="+")
+        top.bind("<Button-4>", lambda e: self._mine(e) and self.sw.add_lines(-3), add="+")
+        top.bind("<Button-5>", lambda e: self._mine(e) and self.sw.add_lines(3), add="+")
+        try:
+            top.bind("<TouchpadScroll>", lambda e: self.sw.on_touchpad(e) if self._mine(e) else None, add="+")
+        except tk.TclError:
+            pass
+
+    def _mine(self, e):
+        w = e.widget if not isinstance(e.widget, str) else None
+        while w is not None:
+            if w is self:
+                return True
+            w = getattr(w, "master", None)
+        return False
 
     def _wheel(self, e):
+        if not self._mine(e):
+            return None
         return self.sw.on_wheel(e)
 
 

@@ -8,8 +8,13 @@ ARCH="$(uname -m)"
 PY="$RES/python-$ARCH/bin/python3"
 [ -x "$PY" ] || PY="$RES/python-arm64/bin/python3"
 [ "$ARCH" = "x86_64" ] && [ -x "$RES/python-x86_64/bin/python3" ] && PY="$RES/python-x86_64/bin/python3"
-echo "=== $(date) $ARCH $PY" >> "$LOG"
-"$PY" "$RES/legend_code_main.py" >> "$LOG" 2>&1
+# Run a copy kept in Application Support: automatic updates replace that copy and never touch the signed app bundle.
+SUP="$HOME/Library/Application Support/LegendCode"; mkdir -p "$SUP"
+build() { grep -m1 '^APP_BUILD' "$1" 2>/dev/null | tr -dc 0-9; }
+B=$(build "$RES/legend_code_main.py"); S=$(build "$SUP/legend_code_main.py")
+if [ -z "$S" ] || [ "${B:-0}" -gt "${S:-0}" ]; then cp "$RES/legend_code_main.py" "$SUP/legend_code_main.py"; rm -rf "$SUP/__pycache__"; fi
+echo "=== $(date) $ARCH $PY build ${B}/${S}" >> "$LOG"
+"$PY" "$SUP/legend_code_main.py" >> "$LOG" 2>&1
 CODE=$?
 if [ $CODE -ne 0 ] && [ -z "$LEGEND_SHOTS" ]; then
   ERR=$(tail -n 6 "$LOG" | tr '"' "'" | tr '\\' '/')
