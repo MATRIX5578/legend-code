@@ -802,9 +802,9 @@ TAGS = ("kw", "bi", "st", "cm", "nu", "fn", "dc", "ty", "pp", "sf")
 # ----------------------------------------------------------------------------
 DEFAULTS = dict(
     # general
-    theme="Legend Dark", animations=True, lite=False, fullscreen_start=False, hot_exit=True, new_lang="python", smooth_scroll=True, scroll_lines=3, cursor_style="line", cursor_blink=True,
+    theme="Legend Dark", animations=True, lite=False, fullscreen_start=False, hot_exit=True, new_lang="python", smooth_scroll=not IS_MAC, scroll_lines=3, cursor_style="line", cursor_blink=True,
     line_spacing=1, auto_pair=True, trim_ws=False, final_newline=False, show_status=True, show_activity=True, anim_level="expressive", accent="auto", colorful=False, shape="soft", glass=False, opacity=100,
-    ui_lang="en", greeting=True, tips=True, shortcut_offered=False, font_size=14 if IS_MAC else 13, font_family="", autosave=True, autosave_secs=15, confirm_exit=False, user_name="", cfg_v=18,
+    ui_lang="en", greeting=True, tips=True, shortcut_offered=False, font_size=14 if IS_MAC else 13, font_family="", autosave=True, autosave_secs=15, confirm_exit=False, user_name="", cfg_v=24,
     startup="restore", geometry="1360x840", maximized=False,
     # layout memory
     sidebar_open=True, sidebar_view="explorer", sidebar_w=260, panel_open=False, panel_h=220, panel_tab="Terminal",
@@ -844,6 +844,8 @@ def sanitize_config(cfg):
     for k in ("files", "recent_files", "recent_folders"):
         v = cfg.get(k)
         cfg[k] = [p for p in v if isinstance(p, str)][:40] if isinstance(v, list) else []
+    if IS_MAC and _clamp(cfg.get("cfg_v"), 0, 999, 0) < 24:      # v24: Mac scrolls natively (the eased scroll ran at ~14 fps there)
+        cfg["smooth_scroll"] = False
     if _clamp(cfg.get("cfg_v"), 0, 999, 0) < 18:               # v18: the new Expressive motion is the default
         if cfg.get("anim_level") in (None, "smooth"):
             cfg["anim_level"] = "expressive"
@@ -852,7 +854,7 @@ def sanitize_config(cfg):
         cfg["free_ok_url"] = cfg["free_ok_model"] = None
         if cfg.get("free_model") in ("qwen-coder",):
             cfg["free_model"] = ""
-    cfg["cfg_v"] = 18
+    cfg["cfg_v"] = 24
     for k in ("folder", "geometry", "python", "cxx", "cxxflags", "cflags", "run_args", "font_family", "user_name"):
         if not isinstance(cfg.get(k), str):
             cfg[k] = DEFAULTS.get(k, "")
