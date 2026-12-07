@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 26                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 27                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -6087,6 +6087,33 @@ class AIPanel(tk.Frame):
         self.line1.configure(bg=th["border"])
         self.spark.configure(bg=th["panel"])
         self._orb_draw()
+        self.title_l.configure(bg=th["panel"], fg=th["fg"])
+        self.model_chip.retheme()
+        for b in self.hbtns + self.qb + [self.send_b, self.notice_b1, self.notice_b2]:
+            b.retheme()
+        self.t_file.retheme()
+        self.t_out.retheme()
+        self.ctx_l.configure(bg=th["panel"], fg=th["muted"])
+        self.notice.configure(bg=th["pop"], highlightthickness=1, highlightbackground=th["border"])
+        self.notice_l.configure(bg=th["pop"], fg=th["fg"])
+        self.inp.configure(bg=th["panel2"], insertbackground=th["accent"], highlightbackground=th["border"],
+                           highlightcolor=th["accent"], selectbackground=th["sel"], fg=th["muted"] if self._ph_on else th["fg"])
+        c = self.chat
+        c.configure(bg=th["bg"], fg=th["fg"], selectbackground=th["sel"], insertbackground=th["bg"])
+        self._cfont = tkfont.Font(family=app.font.cget("family"), size=max(8, int(app.font.cget("size")) - 2))
+        self._bold = tkfont.Font(family=app.ui_font.cget("family"), size=fs(10), weight="bold")
+        c.tag_configure("who_user", foreground=th["muted"], font=self._bold, spacing1=10)
+        c.tag_configure("who_ai", foreground=th["accent"], font=self._bold, spacing1=10)
+        c.tag_configure("user", foreground=th["fg"], background=th["panel2"], lmargin1=8, lmargin2=8, rmargin=8, spacing1=3, spacing3=3)
+        c.tag_configure("ai", foreground=th["fg"], lmargin1=2, lmargin2=2, spacing1=1)
+        c.tag_configure("bold", foreground=th["fg"], font=self._bold)
+        c.tag_configure("icode", foreground=th["dc"], background=th["panel2"], font=self._cfont)
+        c.tag_configure("code", foreground=th["fg"], background=th["panel"], font=self._cfont, lmargin1=10, lmargin2=10,
+                        rmargin=10, spacing1=1, spacing3=1)
+        c.tag_configure("hint", foreground=th["muted"])
+        c.tag_configure("rtl", justify="right", wrap="none")
+        c.tag_configure("err", foreground=th["red"])
+        self.refresh_ready()
 
     def _orb_draw(self):
         """The assistant as a living orb in the theme's accent: it breathes when idle and swirls while thinking."""
@@ -6123,34 +6150,6 @@ class AIPanel(tk.Frame):
             self.after(40 if busy else 90, self._orb_tick)
         except tk.TclError:
             pass
-        self.title_l.configure(bg=th["panel"], fg=th["fg"])
-        self.model_chip.retheme()
-        for b in self.hbtns + self.qb + [self.send_b, self.notice_b1, self.notice_b2]:
-            b.retheme()
-        self.t_file.retheme()
-        self.t_out.retheme()
-        self.ctx_l.configure(bg=th["panel"], fg=th["muted"])
-        self.notice.configure(bg=th["pop"], highlightthickness=1, highlightbackground=th["border"])
-        self.notice_l.configure(bg=th["pop"], fg=th["fg"])
-        self.inp.configure(bg=th["panel2"], insertbackground=th["accent"], highlightbackground=th["border"],
-                           highlightcolor=th["accent"], selectbackground=th["sel"], fg=th["muted"] if self._ph_on else th["fg"])
-        c = self.chat
-        c.configure(bg=th["bg"], fg=th["fg"], selectbackground=th["sel"], insertbackground=th["bg"])
-        self._cfont = tkfont.Font(family=app.font.cget("family"), size=max(8, int(app.font.cget("size")) - 2))
-        self._bold = tkfont.Font(family=app.ui_font.cget("family"), size=fs(10), weight="bold")
-        c.tag_configure("who_user", foreground=th["muted"], font=self._bold, spacing1=10)
-        c.tag_configure("who_ai", foreground=th["accent"], font=self._bold, spacing1=10)
-        c.tag_configure("user", foreground=th["fg"], background=th["panel2"], lmargin1=8, lmargin2=8, rmargin=8, spacing1=3, spacing3=3)
-        c.tag_configure("ai", foreground=th["fg"], lmargin1=2, lmargin2=2, spacing1=1)
-        c.tag_configure("bold", foreground=th["fg"], font=self._bold)
-        c.tag_configure("icode", foreground=th["dc"], background=th["panel2"], font=self._cfont)
-        c.tag_configure("code", foreground=th["fg"], background=th["panel"], font=self._cfont, lmargin1=10, lmargin2=10,
-                        rmargin=10, spacing1=1, spacing3=1)
-        c.tag_configure("hint", foreground=th["muted"])
-        c.tag_configure("rtl", justify="right", wrap="none")
-        c.tag_configure("err", foreground=th["red"])
-        self.refresh_ready()
-
     def dismiss_notice(self):
         self.app.cfg["ai_notice_seen"] = True
         self.refresh_ready()
