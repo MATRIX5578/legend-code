@@ -1,0 +1,18 @@
+name: Engine test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tests/**", ".github/workflows/engine-test.yml"]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pygame-ce
+      - run: python tests/engine_ci.py
