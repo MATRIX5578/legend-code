@@ -48,7 +48,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 24                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 25                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -802,9 +802,9 @@ TAGS = ("kw", "bi", "st", "cm", "nu", "fn", "dc", "ty", "pp", "sf")
 # ----------------------------------------------------------------------------
 DEFAULTS = dict(
     # general
-    theme="Legend Dark", animations=True, lite=False, fullscreen_start=False, hot_exit=True, new_lang="python", smooth_scroll=True, scroll_lines=3, cursor_style="line", cursor_blink=True,
+    theme="Legend Dark", animations=True, lite=False, fullscreen_start=False, hot_exit=True, new_lang="python", smooth_scroll=not IS_MAC, scroll_lines=3, cursor_style="line", cursor_blink=True,
     line_spacing=1, auto_pair=True, trim_ws=False, final_newline=False, show_status=True, show_activity=True, anim_level="expressive", accent="auto", colorful=False, shape="soft", glass=False, opacity=100,
-    ui_lang="en", greeting=True, tips=True, shortcut_offered=False, font_size=14 if IS_MAC else 13, font_family="", autosave=True, autosave_secs=15, confirm_exit=False, user_name="", cfg_v=18,
+    ui_lang="en", greeting=True, tips=True, shortcut_offered=False, font_size=14 if IS_MAC else 13, font_family="", autosave=True, autosave_secs=15, confirm_exit=False, user_name="", cfg_v=24,
     startup="restore", geometry="1360x840", maximized=False,
     # layout memory
     sidebar_open=True, sidebar_view="explorer", sidebar_w=260, panel_open=False, panel_h=220, panel_tab="Terminal",
@@ -844,6 +844,8 @@ def sanitize_config(cfg):
     for k in ("files", "recent_files", "recent_folders"):
         v = cfg.get(k)
         cfg[k] = [p for p in v if isinstance(p, str)][:40] if isinstance(v, list) else []
+    if IS_MAC and _clamp(cfg.get("cfg_v"), 0, 999, 0) < 24:      # v24: Mac scrolls natively (the eased scroll ran at ~14 fps there)
+        cfg["smooth_scroll"] = False
     if _clamp(cfg.get("cfg_v"), 0, 999, 0) < 18:               # v18: the new Expressive motion is the default
         if cfg.get("anim_level") in (None, "smooth"):
             cfg["anim_level"] = "expressive"
@@ -852,7 +854,7 @@ def sanitize_config(cfg):
         cfg["free_ok_url"] = cfg["free_ok_model"] = None
         if cfg.get("free_model") in ("qwen-coder",):
             cfg["free_model"] = ""
-    cfg["cfg_v"] = 18
+    cfg["cfg_v"] = 24
     for k in ("folder", "geometry", "python", "cxx", "cxxflags", "cflags", "run_args", "font_family", "user_name"):
         if not isinstance(cfg.get(k), str):
             cfg[k] = DEFAULTS.get(k, "")
@@ -7528,10 +7530,34 @@ class App:
             return
         if inside and not self.popup:
             self.open_menu(name, chip)
+            self._hover_menu = self.popup
+            self._hover_out = 0
+            self.root.after(120, self._hover_watch)
+
+    def _hover_watch(self):
+        """A menu opened by hovering closes by itself once the pointer has left the menu bar and the menu for a moment.
+        Once you click inside it, it behaves like a normal menu."""
+        p = self.popup
+        if not p or p is not getattr(self, "_hover_menu", None):
+            return
+        try:
+            x, y = self.root.winfo_pointerxy()
+
+            def over(w):
+                return w.winfo_rootx() - 4 <= x < w.winfo_rootx() + w.winfo_width() + 4 and w.winfo_rooty() - 6 <= y < w.winfo_rooty() + w.winfo_height() + 6
+            inside = over(p.w) or any(over(c) for c in self.menu_chips.values())
+        except (tk.TclError, AttributeError):
+            return
+        self._hover_out = 0 if inside else self._hover_out + 1
+        if self._hover_out >= 3:                  # ~0.35 s outside
+            self.close_popup()
+            return
+        self.root.after(120, self._hover_watch)
 
     def open_menu(self, name, chip):
         if self.popup and self.menu_name == name:
-            if time.perf_counter() - getattr(self, "_menu_opened_at", 0) < 0.9:   # opened by hover a moment ago: a click keeps it
+            if getattr(self, "_hover_menu", None) is self.popup:        # opened by hover: a click pins it open
+                self._hover_menu = None
                 return
             self.close_popup()
             return

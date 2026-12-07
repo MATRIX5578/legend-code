@@ -1,8 +1,5 @@
-## What's new
-- **Settings scroll fixed** with the mouse wheel and the trackpad (Mac and Windows), over any row or field.
-- **Menus open on hover:** point at File, Edit, View... and the menu opens, no click needed.
-- **Smoother:** longer, softer scroll glide and a gentler spring on menus, easier on the eyes.
-- **Mac:** less lag (no slow window fades), same welcome as Windows, and updates now install safely outside the app bundle.
-- **About Legend Code** in Help, and credits in the status bar: made by Hassan · MATRIX.
+## Fixes
+- **Menus opened by hovering now close by themselves** when you move the mouse away (click a menu to keep it open).
+- **Mac is much smoother:** measured on a real Mac, the eased scrolling ran at only ~10-14 frames per second there. Mac now uses native scrolling (about 4 ms per wheel notch) - instant and smooth. You can turn eased scrolling back on in Settings.
 
 Already installed? It updates itself (Windows and Mac).
