@@ -1,0 +1,30 @@
+name: Mac speed probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["macbuild/perf_steps.py", "macbuild/probe_main.py", ".github/workflows/mac-perf.yml"]
+jobs:
+  probe:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        py:
+          - { name: tk9-latest, url: "" }
+          - { name: tk86-20250115, url: "https://github.com/astral-sh/python-build-standalone/releases/download/20250115/cpython-3.12.8+20250115-aarch64-apple-darwin-install_only_stripped.tar.gz" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Python
+        run: |
+          U="${{ matrix.py.url }}"
+          if [ -z "$U" ]; then
+            U=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest | python3 -c "import json,sys,re;print([x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-3\.12\.\d+\+\d+-aarch64-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])][0])")
+          fi
+          curl -fsSL "$U" -o py.tgz && tar -xzf py.tgz
+      - name: Measure
+        run: |
+          mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
+          HOME=$PWD/h LEGEND_SHOTS=$PWD/macbuild/perf_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
+          for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
+          echo "PERF ${{ matrix.py.name }}"; cat out/perf.json || tail -20 log.txt
