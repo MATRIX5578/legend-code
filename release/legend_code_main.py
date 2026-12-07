@@ -39,6 +39,7 @@ import importlib
 import traceback
 import subprocess
 import webbrowser
+import random
 import urllib.error
 import urllib.request
 
@@ -48,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 25                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 26                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -656,6 +657,13 @@ STR_AR.update({"Tools": "أدوات", "Sort lines": "ترتيب الأسطر", "
                "Could not do that": "ما قدرت أسويها", "Nothing to change": "ما فيه شي يتغير", "Lines": "الأسطر", "Words": "الكلمات", "Characters": "الحروف",
                "Save the file first": "احفظ الملف أول", "Expressive (strongest)": "قوية (الأقوى)"})
 STR_AR.update({"Custom colour…": "لون مخصص…", "Custom colour": "لون مخصص"})
+STR_AR.update({"Legend Academy": "أكاديمية ليجيند", "Level": "المستوى", "Round %d / %d": "الجولة %d / %d", "Certificate": "الشهادة",
+               "New exercise (AI)": "تمرين جديد (AI)", "Skip": "تخطي", "Accuracy %d%%   Speed %d WPM": "الدقة %d%%   السرعة %d كلمة/دقيقة",
+               "Type the code over the faint copy. Each round hides more words - write them from memory.": "اكتب الكود فوق النسخة الباهتة. كل جولة تختفي كلمات أكثر - اكتبها من ذاكرتك.",
+               "Level up! You are now level %d": "ترقيت! صرت في المستوى %d", "You finished the academy - your certificate is ready": "خلصت الأكاديمية - شهادتك جاهزة",
+               "Under 90%% accuracy - this exercise doesn't count yet, try another": "الدقة أقل من 90%% - هذا التمرين ما ينحسب، جرّب غيره",
+               "The assistant is writing a new exercise…": "المساعد يكتب تمرين جديد…",
+               "Certificate saved in Documents - print it or save as PDF from the browser": "انحفظت الشهادة في المستندات - اطبعها أو احفظها PDF من المتصفح"})
 STR_AR.update({"About Legend Code": "عن Legend Code", "OK": "تمام"})
 STR_AR.update({"Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)": "نسخة بايثون عندك أجدد من اللي يدعمها %s - صرت أستخدم بايثون 3.12 اللي داخل Legend Code (تقدر تغيّره من الإعدادات > Python)",
                "Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
@@ -790,10 +798,18 @@ for _n, _p in (
         ("GitHub Light", ("#ffffff", "#24292f", "#0969da", "#cf222e", "#0550ae", "#0a3069", "#6e7781", "#0550ae", "#8250df", "#953800")),
         ("Paper", ("#f7f1e5", "#3b3226", "#c4572a", "#9c3d54", "#2f6f8f", "#4d7a3a", "#a39a86", "#b5651d", "#2f6f8f", "#8a6d1f")),
         ("Sakura", ("#fff5f7", "#4a3340", "#e5517f", "#b83280", "#3182ce", "#2f855a", "#b08a9b", "#dd6b20", "#6b46c1", "#b7791f")),
-        ("Lavender", ("#f6f3ff", "#2d2745", "#7c5cff", "#a23be0", "#2563eb", "#15803d", "#9a94b5", "#c2410c", "#2563eb", "#a16207"))):
+        ("Lavender", ("#f6f3ff", "#2d2745", "#7c5cff", "#a23be0", "#2563eb", "#15803d", "#9a94b5", "#c2410c", "#2563eb", "#a16207")),
+        ("Obsidian Gold", ("#0e0e10", "#e8e4da", "#d4a54a", "#e0b25c", "#8fb7d9", "#a9c98a", "#5c5a55", "#e08a5a", "#f0d28a", "#9fd3c7")),
+        ("Tokyo Night", ("#1a1b26", "#c0caf5", "#7aa2f7", "#bb9af7", "#7dcfff", "#9ece6a", "#565f89", "#ff9e64", "#7aa2f7", "#2ac3de")),
+        ("Catppuccin", ("#1e1e2e", "#cdd6f4", "#cba6f7", "#cba6f7", "#89b4fa", "#a6e3a1", "#6c7086", "#fab387", "#89b4fa", "#f9e2af")),
+        ("Rose Pine", ("#191724", "#e0def4", "#ebbcba", "#c4a7e7", "#9ccfd8", "#f6c177", "#6e6a86", "#eb6f92", "#9ccfd8", "#ebbcba")),
+        ("Desert Night", ("#1b1611", "#eadfcf", "#e8a33d", "#e07a5f", "#81b29a", "#f2cc8f", "#6f6152", "#e07a5f", "#8ecae6", "#f2cc8f")),
+        ("Neon", ("#0b0a12", "#e6e6ff", "#ff2bd6", "#ff2bd6", "#00e5ff", "#b4ff39", "#4f4a6b", "#ffb000", "#00e5ff", "#b4ff39")),
+        ("Mint Light", ("#f4fbf8", "#1f3a33", "#0e9f6e", "#7c3aed", "#0369a1", "#15803d", "#8aa69c", "#c2410c", "#0369a1", "#a16207"))):
     THEMES[_n] = _mk_theme(*_p)
 THEME_ORDER = ["Legend Dark", "Midnight", "Light", "Matrix", "Graphite", "Apple Dark", "Apple Light", "Aurora", "Ocean", "Sunset", "Forest",
-               "Dracula", "Nord", "Monokai", "Solarized Dark", "Amoled", "Solarized Light", "GitHub Light", "Paper", "Sakura", "Lavender"]
+               "Dracula", "Nord", "Monokai", "Solarized Dark", "Amoled", "Solarized Light", "GitHub Light", "Paper", "Sakura", "Lavender",
+               "Obsidian Gold", "Tokyo Night", "Catppuccin", "Rose Pine", "Desert Night", "Neon", "Mint Light"]
 THEME_ALIAS = {"Daylight": "Light"}
 TAGS = ("kw", "bi", "st", "cm", "nu", "fn", "dc", "ty", "pp", "sf")
 
@@ -5986,7 +6002,9 @@ class AIPanel(tk.Frame):
         # header
         self.head = tk.Frame(self)
         self.head.pack(side="top", fill="x")
-        self.spark = tk.Canvas(self.head, width=26, height=26, highlightthickness=0, bd=0)
+        self.spark = tk.Canvas(self.head, width=30, height=30, highlightthickness=0, bd=0)
+        self._orb_t = 0.0
+        self.after(300, self._orb_tick)
         self.spark.pack(side="left", padx=(12, 0), pady=8)
         self.title_l = TLabel(self.head, text="Assistant", font=app.ui_bold, padx=6)
         self.title_l.pack(side="left")
@@ -6068,8 +6086,43 @@ class AIPanel(tk.Frame):
         self.nb.configure(bg=th["pop"])
         self.line1.configure(bg=th["border"])
         self.spark.configure(bg=th["panel"])
-        self.spark.delete("all")
-        draw_icon(self.spark, "ai", 12, 14, 8, th["accent"])
+        self._orb_draw()
+
+    def _orb_draw(self):
+        """The assistant as a living orb in the theme's accent: it breathes when idle and swirls while thinking."""
+        th = T()
+        c = self.spark
+        c.delete("all")
+        acc, bg = th["accent"], th["panel"]
+        t = self._orb_t
+        busy = bool(getattr(self, "busy", False))
+        r = 10.5 + (0.9 if busy else 0.6) * math.sin(t * (5.0 if busy else 1.6))
+        cx = cy = 15
+        for i in range(7, 0, -1):                       # soft glow -> solid core
+            k = i / 7.0
+            rr = r * (0.45 + 0.75 * k)
+            col = mix(bg, acc, 0.10 + 0.9 * (1 - k) ** 1.4)
+            c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, fill=col, outline="")
+        a = t * (3.2 if busy else 0.9)                  # moving highlight
+        hx, hy = cx + r * 0.35 * math.cos(a), cy + r * 0.35 * math.sin(a) - 2
+        c.create_oval(hx - 3.2, hy - 2.4, hx + 3.2, hy + 2.4, fill=mix(acc, "#ffffff", .7), outline="")
+        if busy:
+            for j in range(3):
+                b = a * 1.4 + j * 2.094
+                px, py = cx + (r + 2.5) * math.cos(b), cy + (r + 2.5) * math.sin(b)
+                c.create_oval(px - 1.3, py - 1.3, px + 1.3, py + 1.3, fill=acc, outline="")
+
+    def _orb_tick(self):
+        try:
+            if not self.winfo_exists():
+                return
+            busy = bool(getattr(self, "busy", False))
+            if self.winfo_viewable() and self.app.cfg.get("animations", True):
+                self._orb_t += 0.06 if busy else 0.08
+                self._orb_draw()
+            self.after(40 if busy else 90, self._orb_tick)
+        except tk.TclError:
+            pass
         self.title_l.configure(bg=th["panel"], fg=th["fg"])
         self.model_chip.retheme()
         for b in self.hbtns + self.qb + [self.send_b, self.notice_b1, self.notice_b2]:
@@ -6847,6 +6900,400 @@ class WelcomePage(tk.Frame):
 # ----------------------------------------------------------------------------
 #  Main application
 # ----------------------------------------------------------------------------
+# ======================================================================================================
+# Legend Academy: learn a language by typing code over a faint copy that loses words every round.
+# ======================================================================================================
+ACADEMY_PATH = os.path.join(HOME, ".legend_academy.json")
+ACADEMY_LEVELS, ACADEMY_PER_LEVEL, ACADEMY_PASS = 10, 3, 0.90
+ACADEMY_HIDE = (0.0, 0.25, 0.5, 0.8)         # share of words hidden in rounds 1..4
+ACADEMY_LANGS = {"python": "Python", "cpp": "C++"}
+ACADEMY_BANK = {
+    "python": {
+        1: ['name = "Legend"\nprint("Hello", name)', 'x = 5\ny = 3\nprint(x + y)'],
+        2: ['for i in range(5):\n    print(i * i)', 'age = 17\nif age >= 18:\n    print("adult")\nelse:\n    print("young")'],
+        3: ['def square(n):\n    return n * n\n\nprint(square(7))', 'fruits = ["apple", "date", "fig"]\nfor f in fruits:\n    print(f.upper())'],
+        4: ['scores = {"ali": 90, "sara": 95}\nfor name, s in scores.items():\n    print(name, s)',
+            'count = 0\nwhile count < 3:\n    count += 1\n    print("round", count)'],
+        5: ['def is_prime(n):\n    if n < 2:\n        return False\n    for d in range(2, int(n ** 0.5) + 1):\n        if n % d == 0:\n            return False\n    return True'],
+        6: ['class Player:\n    def __init__(self, name):\n        self.name = name\n        self.score = 0\n\n    def add(self, points):\n        self.score += points'],
+        7: ['evens = [n for n in range(20) if n % 2 == 0]\ntotal = sum(evens)\nprint(total)',
+            'words = "legend code academy".split()\nlengths = {w: len(w) for w in words}\nprint(lengths)'],
+        8: ['def fib(n, memo={}):\n    if n < 2:\n        return n\n    if n not in memo:\n        memo[n] = fib(n - 1) + fib(n - 2)\n    return memo[n]'],
+        9: ['with open("notes.txt", "w") as f:\n    for i in range(3):\n        f.write(f"line {i}\\n")',
+            'try:\n    value = int(input("number: "))\nexcept ValueError:\n    print("not a number")'],
+        10: ['def binary_search(items, target):\n    lo, hi = 0, len(items) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if items[mid] == target:\n            return mid\n        if items[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1'],
+    },
+    "cpp": {
+        1: ['#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello" << endl;\n    return 0;\n}'],
+        2: ['int x = 5;\nint y = 3;\ncout << x + y << endl;', 'int age;\ncin >> age;\nif (age >= 18) cout << "adult";'],
+        3: ['for (int i = 0; i < 5; i++) {\n    cout << i * i << endl;\n}'],
+        4: ['int square(int n) {\n    return n * n;\n}', 'int total = 0;\nwhile (total < 10) {\n    total += 3;\n}'],
+        5: ['vector<int> v = {3, 1, 2};\nsort(v.begin(), v.end());\nfor (int x : v) cout << x << " ";'],
+        6: ['struct Player {\n    string name;\n    int score = 0;\n};'],
+        7: ['map<string, int> ages;\nages["ali"] = 17;\nfor (auto& p : ages) {\n    cout << p.first << " " << p.second << endl;\n}'],
+        8: ['bool isPrime(int n) {\n    if (n < 2) return false;\n    for (int d = 2; d * d <= n; d++)\n        if (n % d == 0) return false;\n    return true;\n}'],
+        9: ['class Counter {\npublic:\n    void add() { value++; }\n    int get() const { return value; }\nprivate:\n    int value = 0;\n};'],
+        10: ['int binarySearch(vector<int>& a, int t) {\n    int lo = 0, hi = a.size() - 1;\n    while (lo <= hi) {\n        int mid = (lo + hi) / 2;\n        if (a[mid] == t) return mid;\n        if (a[mid] < t) lo = mid + 1;\n        else hi = mid - 1;\n    }\n    return -1;\n}'],
+    },
+}
+
+
+def academy_load():
+    try:
+        with open(ACADEMY_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def academy_save(d):
+    try:
+        tmp = ACADEMY_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, ACADEMY_PATH)
+    except OSError:
+        pass
+
+
+def academy_clean(code):
+    """Make a snippet typeable: spaces not tabs, no trailing spaces, ASCII only, short."""
+    code = code.replace("\t", "    ").replace("\r", "")
+    lines = [l.rstrip() for l in code.strip("\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    code = "\n".join(lines[:18])
+    return code if code and all(32 <= ord(c) < 127 or c == "\n" for c in code) else ""
+
+
+class AcademyWindow:
+    def __init__(self, app):
+        self.app = app
+        self.data = academy_load()
+        self.lang = self.data.get("last_lang", "python") if self.data.get("last_lang") in ACADEMY_LANGS else "python"
+        self.target, self.typed, self.errors = "", "", 0
+        self.round, self.hidden, self.round_acc = 0, set(), []
+        self.t_start = None
+        self.gen_rid = None
+        th = app.theme
+        self.w = w = tk.Toplevel(app.root)
+        w.title(tr("Legend Academy"))
+        w.configure(bg=th["bg"])
+        w.geometry("980x680")
+        w.minsize(720, 520)
+        fam = app.ui_font.cget("family")
+        top = tk.Frame(w, bg=th["bg"])
+        top.pack(fill="x", padx=22, pady=(18, 6))
+        tk.Label(top, text="Legend Academy", font=(fam, fs(20), "bold"), bg=th["bg"], fg=th["accent"]).pack(side="left")
+        self.lang_btns = {}
+        for k, label in ACADEMY_LANGS.items():
+            b = Btn(top, label, lambda k=k: self.set_lang(k), kind="outline", role="bg", height=28, padx=12)
+            b.pack(side="right", padx=4)
+            self.lang_btns[k] = b
+        info = tk.Frame(w, bg=th["bg"])
+        info.pack(fill="x", padx=22)
+        self.level_l = tk.Label(info, font=(fam, fs(12), "bold"), bg=th["bg"], fg=th["fg"])
+        self.level_l.pack(side="left")
+        self.round_l = tk.Label(info, font=(fam, fs(11)), bg=th["bg"], fg=th.get("muted", th["fg"]))
+        self.round_l.pack(side="right")
+        self.bar = tk.Canvas(w, height=8, bg=th["bg"], highlightthickness=0)
+        self.bar.pack(fill="x", padx=22, pady=(8, 10))
+        self.hint = tk.Label(w, text=tr("Type the code over the faint copy. Each round hides more words - write them from memory."),
+                             font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"]), anchor="w", justify="left")
+        self.hint.pack(fill="x", padx=22)
+        bottom = tk.Frame(w, bg=th["bg"])
+        bottom.pack(side="bottom", fill="x", padx=22, pady=(0, 18))
+        box = tk.Frame(w, bg=th.get("panel", th["bg"]), highlightthickness=1, highlightbackground=th.get("border", th["fg"]))
+        box.pack(fill="both", expand=True, padx=22, pady=10)
+        self.text = tk.Text(box, font=(app.font.cget("family"), fs(16)), bg=th.get("panel", th["bg"]), fg=th["fg"], bd=0,
+                            highlightthickness=0, padx=22, pady=18, wrap="none", insertbackground=th["accent"], insertwidth=3,
+                            cursor="xterm", spacing1=4, spacing3=4)
+        self.text.pack(fill="both", expand=True)
+        ghost = mix(th.get("panel", th["bg"]), th["fg"], .30)
+        self.text.tag_configure("ok", foreground=th["fg"])
+        self.text.tag_configure("bad", foreground=th.get("red", "#ff6b7f"), background=mix(th.get("panel", th["bg"]), th.get("red", "#ff6b7f"), .18))
+        self.text.tag_configure("ghost", foreground=ghost)
+        self.text.tag_configure("gap", foreground=mix(th.get("panel", th["bg"]), th["accent"], .45))
+        self.text.bind("<Key>", self.on_key)
+        for seq in ("<Control-v>", "<Command-v>", "<<Paste>>", "<Button-2>", "<Button-3>"):
+            self.text.bind(seq, lambda e: "break")         # no pasting in a typing course
+        self.stats_l = tk.Label(bottom, font=(fam, fs(11)), bg=th["bg"], fg=th["fg"], anchor="w")
+        self.stats_l.pack(side="left")
+        self.cert_b = Btn(bottom, "Certificate", self.certificate, kind="primary", role="bg", height=30, padx=14)
+        Btn(bottom, "New exercise (AI)", self.ai_snippet, kind="outline", role="bg", height=30, padx=12).pack(side="right", padx=4)
+        Btn(bottom, "Skip", self.next_snippet, kind="outline", role="bg", height=30, padx=12).pack(side="right", padx=4)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        self.set_lang(self.lang)
+        self.text.focus_set()
+
+    # ---------- progress ----------
+    def prog(self):
+        p = self.data.setdefault(self.lang, {})
+        p.setdefault("level", 1)
+        p.setdefault("done", 0)
+        p.setdefault("accs", [])
+        p.setdefault("wpms", [])
+        p.setdefault("seen", [])
+        return p
+
+    def set_lang(self, k):
+        self.lang = k
+        self.data["last_lang"] = k
+        th = self.app.theme
+        for kk, b in self.lang_btns.items():
+            b.kind = "primary" if kk == k else "outline"
+            try:
+                b.retheme() if hasattr(b, "retheme") else b.paint()
+            except Exception:
+                pass
+        self.next_snippet()
+
+    def pick_snippet(self):
+        p = self.prog()
+        lvl = p["level"]
+        for L in range(lvl, 0, -1):                     # this level's bank first, then the nearest easier one
+            pool = [s for s in ACADEMY_BANK[self.lang].get(L, []) if s not in p["seen"][-12:]]
+            if pool:
+                return random.choice(pool)
+        return random.choice(ACADEMY_BANK[self.lang][1])
+
+    def next_snippet(self, code=None):
+        if self.gen_rid is None and code is None:
+            p = self.prog()
+            # higher levels have few built-in exercises: ask the AI for fresh ones when it is available
+            if p["level"] >= 5 and random.random() < 0.6 and self.app.ai.ready():
+                self.ai_snippet()
+                return
+        self.start(code or self.pick_snippet())
+
+    def start(self, code):
+        self.target = code
+        self.round = 0
+        self.round_acc = []
+        p = self.prog()
+        p["seen"] = (p["seen"] + [code])[-30:]
+        words = [m.span() for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*|\d+", code)]
+        random.Random(hash(code) & 0xffff).shuffle(words)
+        self.words = words
+        self.begin_round()
+
+    def begin_round(self):
+        k = int(round(len(self.words) * ACADEMY_HIDE[self.round]))
+        self.hidden = set()
+        for a, b in self.words[:k]:
+            self.hidden.update(range(a, b))
+        self.typed, self.errors, self.t_start = "", 0, None
+        self.render()
+        self.update_labels()
+
+    # ---------- typing ----------
+    def on_key(self, e):
+        if e.state & 0x4 or e.state & 0x8 and IS_MAC:     # let Ctrl/Cmd shortcuts through untouched
+            return None
+        tgt, pos = self.target, len(self.typed)
+        if pos >= len(tgt):
+            return "break"
+        if self.t_start is None:
+            self.t_start = time.perf_counter()
+        ks = e.keysym
+        if ks == "BackSpace":
+            if self.typed:
+                self.typed = self.typed[:-1]
+                line = self.typed.rsplit("\n", 1)[-1]
+                if "\n" in self.typed and line and not line.strip():
+                    self.typed = self.typed[:len(self.typed) - len(line)]   # leading indent goes back with one press
+        elif ks in ("Return", "KP_Enter"):
+            if tgt[pos] == "\n":
+                self.typed += "\n"
+            else:
+                self.errors += 1
+        elif ks == "Tab":
+            while len(self.typed) < len(tgt) and tgt[len(self.typed)] == " ":
+                self.typed += " "
+        elif e.char and (e.char.isprintable() and len(e.char) == 1):
+            line = self.typed.rsplit("\n", 1)[-1]
+            if e.char != " " and tgt[pos] == " " and not line.strip():
+                while len(self.typed) < len(tgt) and tgt[len(self.typed)] == " ":   # indentation: skip it for you
+                    self.typed += " "
+                pos = len(self.typed)
+            if tgt[pos] == "\n":
+                self.errors += 1
+            else:
+                if e.char != tgt[pos]:
+                    self.errors += 1
+                self.typed += e.char
+        else:
+            return "break"
+        self.render()
+        if len(self.typed) >= len(tgt):
+            self.finish_round()
+        return "break"
+
+    def render(self):
+        t, tgt, typed = self.text, self.target, self.typed
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        for i, ch in enumerate(tgt):
+            if i < len(typed):
+                t.insert("end", typed[i] if ch != "\n" else "\n", "ok" if typed[i] == ch else "bad")
+            elif ch == "\n" or ch == " ":
+                t.insert("end", ch, "ghost")
+            elif i in self.hidden:
+                t.insert("end", "_", "gap")
+            else:
+                t.insert("end", ch, "ghost")
+        t.mark_set("insert", "1.0 + %d chars" % len(typed))
+        t.see("insert")
+
+    def finish_round(self):
+        n = max(1, len(self.target.replace("\n", "").replace(" ", "")))
+        acc = max(0.0, 1.0 - self.errors / n)
+        secs = max(0.5, time.perf_counter() - (self.t_start or time.perf_counter()))
+        wpm = (len(self.target) / 5.0) / (secs / 60.0)
+        self.round_acc.append(acc)
+        p = self.prog()
+        p["accs"] = (p["accs"] + [round(acc, 3)])[-200:]
+        p["wpms"] = (p["wpms"] + [round(wpm, 1)])[-200:]
+        self.stats_l.configure(text=tr("Accuracy %d%%   Speed %d WPM") % (acc * 100, wpm))
+        self.round += 1
+        if self.round < len(ACADEMY_HIDE):
+            self.app.root.after(700, self.begin_round)
+            return
+        snippet_acc = sum(self.round_acc) / len(self.round_acc)
+        if snippet_acc >= ACADEMY_PASS:
+            p["done"] += 1
+            if p["done"] >= ACADEMY_PER_LEVEL:
+                if p["level"] < ACADEMY_LEVELS:
+                    p["level"] += 1
+                    p["done"] = 0
+                    self.app.toast(tr("Level up! You are now level %d") % p["level"], "success", 4000)
+                else:
+                    p["graduated"] = True
+                    self.app.toast(tr("You finished the academy - your certificate is ready"), "success", 6000)
+        else:
+            self.app.toast(tr("Under 90%% accuracy - this exercise doesn't count yet, try another"), "warn", 3500)
+        academy_save(self.data)
+        self.update_labels()
+        self.app.root.after(900, self.next_snippet)
+
+    def update_labels(self):
+        p = self.prog()
+        name = ACADEMY_LANGS[self.lang]
+        self.level_l.configure(text="%s  ·  %s %d / %d" % (name, tr("Level"), p["level"], ACADEMY_LEVELS))
+        self.round_l.configure(text=tr("Round %d / %d") % (min(self.round + 1, len(ACADEMY_HIDE)), len(ACADEMY_HIDE)))
+        th = self.app.theme
+        c = self.bar
+        c.delete("all")
+        c.update_idletasks()
+        W = max(10, c.winfo_width())
+        frac = ((p["level"] - 1) + p["done"] / ACADEMY_PER_LEVEL) / ACADEMY_LEVELS if not p.get("graduated") else 1.0
+        c.create_rectangle(0, 0, W, 8, fill=mix(th["bg"], th["fg"], .12), outline="")
+        c.create_rectangle(0, 0, max(4, W * frac), 8, fill=th["accent"], outline="")
+        if p.get("graduated"):
+            self.cert_b.pack(side="right", padx=4)
+        else:
+            self.cert_b.pack_forget()
+
+    # ---------- AI exercises ----------
+    def ai_snippet(self):
+        if self.gen_rid is not None:
+            return
+        p = self.prog()
+        L = p["level"]
+        lang = ACADEMY_LANGS[self.lang]
+        topics = ["variables and printing", "if/else", "loops", "functions", "lists/arrays", "dictionaries/maps", "strings",
+                  "classes/structs", "recursion", "searching and sorting"]
+        prompt = ("Write ONE short %s code snippet for a typing-practice course, level %d of 10 (topic: %s). "
+                  "%d to %d lines, no comments, plain ASCII, 4-space indentation, realistic names. "
+                  "Reply with only the code in one code block.") % (lang, L, topics[min(L, 10) - 1], 2 + L // 2, 4 + L)
+        buf = []
+        self.hint.configure(text=tr("The assistant is writing a new exercise…"))
+
+        def done():
+            self.gen_rid = None
+            txt = "".join(buf)
+            m = re.search(r"```[a-zA-Z+]*\n(.*?)```", txt, re.S)
+            code = academy_clean(m.group(1) if m else txt)
+            self.hint.configure(text=tr("Type the code over the faint copy. Each round hides more words - write them from memory."))
+            self.start(code if code and len(code) < 900 else self.pick_snippet())
+
+        def err(msg):
+            self.gen_rid = None
+            self.hint.configure(text=tr("Type the code over the faint copy. Each round hides more words - write them from memory."))
+            self.start(self.pick_snippet())
+        self.gen_rid = self.app.ai_request("You write clean, correct practice code.", [{"role": "user", "content": prompt}],
+                                           on_delta=buf.append, on_done=done, on_error=err, max_tokens=500)
+        if self.gen_rid is None:
+            self.start(self.pick_snippet())
+
+    # ---------- certificate ----------
+    def certificate(self):
+        p = self.prog()
+        if not p.get("graduated"):
+            return
+        name = (self.app.cfg.get("user_name") or "").strip() or "Legend Student"
+        accs, wpms = p["accs"] or [0], p["wpms"] or [0]
+        acc = sum(accs) / len(accs)
+        wpm = sum(wpms) / len(wpms)
+        score = round(min(10.0, 10 * (0.8 * acc + 0.2 * min(1.0, wpm / 40.0))), 1)
+        date = time.strftime("%Y-%m-%d")
+        cid = hashlib.sha1(("%s|%s|%s|%s" % (name, self.lang, date, score)).encode("utf-8")).hexdigest()[:10].upper()
+        lang = ACADEMY_LANGS[self.lang]
+        acc_col = self.app.theme["accent"]
+        html = CERT_HTML.format(name=html_escape(name), lang=lang, score=score, date=date, cid=cid, acc=acc_col,
+                                pct=int(acc * 100), wpm=int(wpm))
+        folder = os.path.join(HOME, "Documents") if os.path.isdir(os.path.join(HOME, "Documents")) else HOME
+        path = os.path.join(folder, "Legend Academy Certificate - %s - %s.html" % (lang, re.sub(r"[^\w\- ]", "", name) or "student"))
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(html)
+            self.data.setdefault("certs", []).append(dict(lang=self.lang, score=score, date=date, id=cid))
+            academy_save(self.data)
+            webbrowser.open("file://" + path.replace("\\", "/") if not path.startswith("/") else "file://" + path)
+            self.app.toast(tr("Certificate saved in Documents - print it or save as PDF from the browser"), "success", 6000)
+        except OSError as e:
+            self.app.toast(str(e)[:100], "error")
+
+    def close(self):
+        academy_save(self.data)
+        self.w.destroy()
+
+
+def html_escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+CERT_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>Legend Academy Certificate</title>
+<style>
+@page {{ size: A4 landscape; margin: 0 }}
+body {{ margin: 0; background: #0f1115; display: flex; align-items: center; justify-content: center; min-height: 100vh;
+       font-family: "Segoe UI", -apple-system, "Geeza Pro", Tahoma, sans-serif }}
+.c {{ width: 1000px; height: 680px; box-sizing: border-box; padding: 56px 70px; background: #fbf8f1; color: #1d1d1f; position: relative;
+     border: 14px solid #15171c; outline: 3px solid {acc}; outline-offset: -26px; text-align: center }}
+.brand {{ letter-spacing: 6px; font-size: 15px; color: #6a6a6a }}
+.brand b {{ color: {acc} }}
+h1 {{ font-size: 46px; margin: 18px 0 2px; font-weight: 700 }}
+.en {{ font-size: 16px; color: #777; direction: ltr }}
+.name {{ font-size: 54px; margin: 34px 0 6px; color: #111; border-bottom: 2px solid {acc}; display: inline-block; padding: 0 40px 8px }}
+p {{ font-size: 20px; line-height: 1.8; margin: 18px 0 }}
+.score {{ display: inline-block; margin-top: 8px; background: #15171c; color: #fff; border-radius: 50px; padding: 12px 34px; font-size: 26px }}
+.score b {{ color: {acc}; font-size: 34px }}
+.foot {{ position: absolute; bottom: 44px; left: 70px; right: 70px; display: flex; justify-content: space-between; font-size: 14px; color: #555 }}
+.sig {{ border-top: 1px solid #999; padding-top: 6px; min-width: 220px }}
+@media print {{ body {{ background: none }} }}
+</style></head><body><div class="c">
+<div class="brand">LEGEND <b>CODE</b> ACADEMY</div>
+<h1>شهادة إتمام</h1><div class="en">Certificate of Completion</div>
+<div class="name">{name}</div>
+<p>أتمّ بنجاح جميع مستويات أكاديمية ليجيند كود في لغة <b>{lang}</b><br>
+<span class="en">has successfully completed all 10 levels of the Legend Code Academy in {lang}</span></p>
+<div class="score">التقييم <b>{score}</b> / 10 &nbsp;·&nbsp; الدقة {pct}% &nbsp;·&nbsp; {wpm} WPM</div>
+<div class="foot"><div class="sig">Legend Code · حسان / MATRIX</div><div>{date}</div><div>ID: {cid}</div></div>
+</div></body></html>"""
+
+
 class App:
     MENUS = ("File", "Edit", "View", "Run", "AI", "Tools", "Help")
 
@@ -7068,8 +7515,11 @@ class App:
         except tk.TclError:
             return
         fam = self.ui_font.cget("family")
-        f = tkfont.Font(family=fam, size=(64 if len(word) < 9 else 52), weight="normal", slant="italic" if per else "roman")
+        f = tkfont.Font(family=fam, size=(54 if len(word) < 9 else 44) if IS_MAC else (64 if len(word) < 9 else 52),
+                        weight="normal", slant="italic" if (per and not IS_MAC) else "roman")
         cols = [ACCENTS["orange"], ACCENTS["rose"], ACCENTS["violet"], ACCENTS["blue"], ACCENTS["cyan"], ACCENTS["green"]]
+        if IS_MAC:                                  # Mac: one clean word (per-letter drawing spaces letters oddly there)
+            per = False
         letters = list(word) if per else [word]
         def frame(p):
             if not c.winfo_exists():
@@ -7503,6 +7953,17 @@ class App:
         if not self.popup:                       # hover to open: a short pause so passing over the bar doesn't pop menus
             self._menu_hover_job = self.root.after(140, lambda: self._menu_hover_open(name, chip))
 
+    def open_academy(self):
+        a = getattr(self, "_academy", None)
+        try:
+            if a and a.w.winfo_exists():
+                a.w.deiconify()
+                a.w.lift()
+                return
+        except tk.TclError:
+            pass
+        self._academy = AcademyWindow(self)
+
     def show_about(self):
         th = self.theme
         w = tk.Toplevel(self.root)
@@ -7530,15 +7991,17 @@ class App:
             return
         if inside and not self.popup:
             self.open_menu(name, chip)
+
+    def _arm_menu_watch(self):
+        if self.popup:
             self._hover_menu = self.popup
-            self._hover_out = 0
-            self.root.after(120, self._hover_watch)
+            self.root.after(90, self._hover_watch)
 
     def _hover_watch(self):
         """A menu opened by hovering closes by itself once the pointer has left the menu bar and the menu for a moment.
         Once you click inside it, it behaves like a normal menu."""
         p = self.popup
-        if not p or p is not getattr(self, "_hover_menu", None):
+        if not p or p is not getattr(self, "_hover_menu", None) or self.menu_name not in self.menu_chips:
             return
         try:
             x, y = self.root.winfo_pointerxy()
@@ -7548,20 +8011,20 @@ class App:
             inside = over(p.w) or any(over(c) for c in self.menu_chips.values())
         except (tk.TclError, AttributeError):
             return
-        self._hover_out = 0 if inside else self._hover_out + 1
-        if self._hover_out >= 3:                  # ~0.35 s outside
+        if not inside:                            # left the bar and the menu: close right away
             self.close_popup()
             return
-        self.root.after(120, self._hover_watch)
+        self.root.after(70, self._hover_watch)
 
     def open_menu(self, name, chip):
         if self.popup and self.menu_name == name:
-            if getattr(self, "_hover_menu", None) is self.popup:        # opened by hover: a click pins it open
-                self._hover_menu = None
+            if time.perf_counter() - getattr(self, "_menu_opened_at", 0) < 0.9:   # just opened by hover: the click keeps it
                 return
             self.close_popup()
             return
         self._menu_opened_at = time.perf_counter()
+        if name in getattr(self, "menu_chips", {}):
+            self.root.after(0, self._arm_menu_watch)
         items = self.menu_items(name)
 
         def unpin(chip=chip):
@@ -7717,7 +8180,7 @@ class App:
                     ("AI settings…", "", lambda: self.open_settings("AI"))]
         if name == "Tools":
             X = self._xform
-            return [("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
+            return [("Legend Academy", "", self.open_academy), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
                     ("Remove duplicate lines", "", lambda: X(lambda t: "\n".join(dict.fromkeys(t.split("\n"))))),
                     ("Trim trailing spaces", "", lambda: X(lambda t: "\n".join(l.rstrip() for l in t.split("\n")))),
                     ("Tabs to spaces", "", lambda: X(lambda t: t.expandtabs(int(self.cfg.get("tab_size", 4))))), None,
