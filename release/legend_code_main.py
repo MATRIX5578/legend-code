@@ -48,7 +48,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 22                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 23                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -2924,12 +2924,33 @@ class SmoothWheel:
             w.bind("<MouseWheel>", self.on_wheel, add="+")
             w.bind("<Button-4>", lambda e: self.add_lines(-3), add="+")
             w.bind("<Button-5>", lambda e: self.add_lines(3), add="+")
+            try:
+                w.bind("<TouchpadScroll>", self.on_touchpad, add="+")
+            except tk.TclError:                  # Tk 8.6 has no such event
+                pass
 
     def on_wheel(self, e):
         if e.state & 0x0005:                    # Shift / Control are handled elsewhere (horizontal scroll, zoom)
             return None
         k = (ANIM[0].cfg.get("scroll_lines", 3) / 3.0) if ANIM[0] else 1.0
-        self.add_lines((-e.delta if IS_MAC else -(e.delta / 120.0) * 3) * k)
+        d = e.delta
+        if IS_MAC and abs(d) < 120:              # Tk 8.6 on Mac: small raw steps
+            lines = -d
+        else:                                    # Windows, Linux, and Tk 9 everywhere: 120 per notch (finer on precise wheels)
+            lines = -(d / 120.0) * 3
+        self.add_lines(lines * k)
+        return "break"
+
+    def on_touchpad(self, e):
+        """Tk 9 trackpads (Mac/Windows precision pads) send <TouchpadScroll> instead of wheel events."""
+        try:
+            dy = int(self.w.tk.call("tk::PreciseScrollDeltas", e.delta)[1])
+        except (tk.TclError, IndexError, ValueError):
+            return None
+        if dy:
+            self.pending -= dy
+            self._apply(self.pending)
+            self.pending = 0.0
         return "break"
 
     def add_lines(self, lines):
@@ -2939,8 +2960,11 @@ class SmoothWheel:
             self._apply(self.pending)
             self.pending = 0.0
             return "break"
+        now = time.perf_counter()
+        if self.key in a.jobs and now - self.last > 0.3:     # the clock stalled: never leave the wheel dead
+            a.cancel(self.key)
         if self.key not in a.jobs:
-            self.last = time.perf_counter()
+            self.last = now
             a.run(self.key, 600000, self._step)
         return "break"
 
@@ -2963,6 +2987,14 @@ class SmoothWheel:
         n = int(round(n))
         if not n:
             return
+        try:
+            self._apply_px(n)
+        except tk.TclError:                      # widget gone: stop quietly instead of breaking every later scroll
+            self.pending = self.rem = 0.0
+            if ANIM[0] is not None:
+                ANIM[0].cancel(self.key)
+
+    def _apply_px(self, n):
         if self.kind == "text":
             self.w.yview_scroll(n, "pixels")
         else:
@@ -6645,6 +6677,10 @@ class WelcomePage(tk.Frame):
             wd.bind("<MouseWheel>", self._wheel)
             wd.bind("<Button-4>", lambda e: self._scroll(-3))
             wd.bind("<Button-5>", lambda e: self._scroll(3))
+            try:
+                wd.bind("<TouchpadScroll>", self.sw.on_touchpad)
+            except tk.TclError:
+                pass
         self.retheme()
 
     def _wheel(self, e):
