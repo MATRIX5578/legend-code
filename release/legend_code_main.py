@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 27                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 28                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -657,6 +657,17 @@ STR_AR.update({"Tools": "أدوات", "Sort lines": "ترتيب الأسطر", "
                "Could not do that": "ما قدرت أسويها", "Nothing to change": "ما فيه شي يتغير", "Lines": "الأسطر", "Words": "الكلمات", "Characters": "الحروف",
                "Save the file first": "احفظ الملف أول", "Expressive (strongest)": "قوية (الأقوى)"})
 STR_AR.update({"Custom colour…": "لون مخصص…", "Custom colour": "لون مخصص"})
+STR_AR.update({"Game Engine": "محرك الألعاب", "Back to code": "رجوع للكود", "Play": "تشغيل", "Open…": "فتح…", "New game": "لعبة جديدة",
+               "Save": "حفظ", "Add": "إضافة", "Scene": "المشهد", "Game": "اللعبة", "properties": "الخصائص", "Behaviour": "السلوك", "Script": "السكربت",
+               "Edit script": "تعديل السكربت", "Add script": "إضافة سكربت", "Name": "الاسم", "Width": "العرض", "Height": "الارتفاع",
+               "Background": "الخلفية", "Gravity": "الجاذبية", "Color": "اللون", "Image": "الصورة", "Layer (z)": "الطبقة (z)",
+               "Start from": "ابدأ من", "Game saved": "انحفظت اللعبة", "Starting the engine…": "تشغيل المحرك…", "Loading your project…": "تحميل مشروعك…",
+               "Preparing the scene…": "تجهيز المشهد…", "Ready": "جاهز", "Playing": "تشتغل", "to quit": "للخروج", "shows hitboxes": "يوري التصادمات",
+               "Game closed": "انقفلت اللعبة", "Installing pygame (one time)…": "تثبيت pygame (مرة وحدة)…",
+               "Script opened - press 'Game Engine' to go back to your scene": "انفتح السكربت - اضغط 'محرك الألعاب' عشان ترجع للمشهد",
+               "Click a thing in the scene to edit it.\nWheel = zoom · right-drag = move the view\nDelete · Ctrl+D copy · Ctrl+Z undo · F5 play": "اضغط على أي عنصر في المشهد عشان تعدّله.\nالعجلة = تكبير · سحب بالزر اليمين = تحريك العرض\nDelete حذف · Ctrl+D نسخ · Ctrl+Z تراجع · F5 تشغيل",
+               "Snap: on": "مغناطيس: شغال", "Snap: off": "مغناطيس: طافي", "screen": "الشاشة", "That value doesn't fit here": "هالقيمة ما تنفع هنا",
+               "New project: %s": "مشروع جديد: %s", "Could not open the project": "ما قدرت أفتح المشروع", "Choose an image": "اختر صورة"})
 STR_AR.update({"Legend Academy": "أكاديمية ليجيند", "Level": "المستوى", "Round %d / %d": "الجولة %d / %d", "Certificate": "الشهادة",
                "New exercise (AI)": "تمرين جديد (AI)", "Skip": "تخطي", "Accuracy %d%%   Speed %d WPM": "الدقة %d%%   السرعة %d كلمة/دقيقة",
                "Type the code over the faint copy. Each round hides more words - write them from memory.": "اكتب الكود فوق النسخة الباهتة. كل جولة تختفي كلمات أكثر - اكتبها من ذاكرتك.",
@@ -7293,6 +7304,1193 @@ p {{ font-size: 20px; line-height: 1.8; margin: 18px 0 }}
 </div></body></html>"""
 
 
+ENGINE_RUNTIME = r'''# Legend Engine runtime - plays a Legend Engine project with pygame(-ce). Started by Legend Code.
+import json, os, sys, math, importlib.util, traceback
+import pygame
+
+PROJ = sys.argv[1]
+SCENE = sys.argv[2] if len(sys.argv) > 2 else None
+with open(os.path.join(PROJ, "project.lgame"), encoding="utf-8") as f:
+    P = json.load(f)
+SCN = SCENE or P.get("main_scene", "main")
+with open(os.path.join(PROJ, "scenes", SCN + ".json"), encoding="utf-8") as f:
+    S = json.load(f)
+W, H = int(P.get("width", 960)), int(P.get("height", 540))
+pygame.init()
+try:
+    pygame.mixer.init()
+except Exception:
+    pass
+screen = pygame.display.set_mode((W, H))
+pygame.display.set_caption(P.get("name", "Legend Engine game"))
+clock = pygame.time.Clock()
+FONT_CACHE = {}
+IMG_CACHE = {}
+SND_CACHE = {}
+
+
+def font(size):
+    if size not in FONT_CACHE:
+        FONT_CACHE[size] = pygame.font.SysFont(None, size)
+    return FONT_CACHE[size]
+
+
+def color(c, default=(200, 200, 200)):
+    try:
+        c = c.lstrip("#")
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return default
+
+
+def image(path, w, h, flip=False):
+    key = (path, int(w), int(h), flip)
+    if key not in IMG_CACHE:
+        try:
+            img = pygame.image.load(os.path.join(PROJ, path)).convert_alpha()
+            img = pygame.transform.smoothscale(img, (max(1, int(w)), max(1, int(h))))
+            if flip:
+                img = pygame.transform.flip(img, True, False)
+            IMG_CACHE[key] = img
+        except Exception as e:
+            print("Image not found:", path, e)
+            IMG_CACHE[key] = None
+    return IMG_CACHE[key]
+
+
+def sound(path):
+    if path not in SND_CACHE:
+        try:
+            SND_CACHE[path] = pygame.mixer.Sound(os.path.join(PROJ, path))
+        except Exception:
+            SND_CACHE[path] = None
+    return SND_CACHE[path]
+
+
+class Node:
+    def __init__(self, d, game):
+        self.d = d
+        self.game = game
+        self.id = d.get("id")
+        self.type = d.get("type", "Sprite")
+        self.name = d.get("name", self.type)
+        self.x, self.y = float(d.get("x", 0)), float(d.get("y", 0))
+        self.w, self.h = float(d.get("w", 32)), float(d.get("h", 32))
+        self.color = d.get("color", "#cccccc")
+        self.image = d.get("image", "")
+        self.p = dict(d.get("props", {}))
+        self.vx = self.vy = 0.0
+        self.on_ground = False
+        self.alive = True
+        self.visible = True
+        self.flip = False
+        self.start = (self.x, self.y)
+        self.script = None
+        self.vars = {}
+
+    @property
+    def rect(self):
+        return pygame.Rect(int(self.x), int(self.y), int(self.w), int(self.h))
+
+    def destroy(self):
+        self.alive = False
+
+    def touching(self, name_or_type):
+        return [n for n in self.game.nodes if n is not self and n.alive and (n.name == name_or_type or n.type == name_or_type)
+                and self.rect.colliderect(n.rect)]
+
+
+class Game:
+    def __init__(self):
+        self.nodes = [Node(d, self) for d in S.get("nodes", [])]
+        self.score = 0
+        self.vars = {}
+        self.cam = [0.0, 0.0]
+        self.debug = False
+        self.won = self.lost = False
+        self.message = ""
+        self.keys = pygame.key.get_pressed()
+        self.bg = color(S.get("bg", P.get("bg", "#1b1f2a")), (27, 31, 42))
+        self.gravity = float(S.get("gravity", 1800))
+        self.load_scripts()
+
+    def find(self, name):
+        for n in self.nodes:
+            if n.name == name and n.alive:
+                return n
+        return None
+
+    def find_all(self, name_or_type):
+        return [n for n in self.nodes if n.alive and (n.name == name_or_type or n.type == name_or_type)]
+
+    def spawn(self, d):
+        n = Node(d, self)
+        self.nodes.append(n)
+        return n
+
+    def key(self, name):
+        try:
+            return self.keys[pygame.key.key_code(name)]
+        except Exception:
+            return False
+
+    def play(self, path):
+        s = sound(path)
+        if s:
+            s.play()
+
+    def win(self, msg="You win!"):
+        self.won, self.message = True, msg
+
+    def lose(self, msg="Game over"):
+        self.lost, self.message = True, msg
+
+    def load_scripts(self):
+        for n in self.nodes:
+            sp = n.d.get("script")
+            if not sp:
+                continue
+            path = os.path.join(PROJ, sp)
+            try:
+                spec = importlib.util.spec_from_file_location("lscript_%s" % n.id, path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                n.script = mod
+            except Exception:
+                print("Script error in %s:" % sp)
+                traceback.print_exc()
+
+    def call(self, n, fn, *a):
+        f = getattr(n.script, fn, None) if n.script else None
+        if f:
+            try:
+                f(n, self, *a)
+            except Exception:
+                print("Error in %s.%s:" % (n.d.get("script"), fn))
+                traceback.print_exc()
+                n.script = None
+
+    def solids(self):
+        return [n for n in self.nodes if n.alive and n.type in ("Solid", "Platform", "Mover")]
+
+    def move_collide(self, n, dx, dy):
+        n.x += dx
+        r = n.rect
+        for s in self.solids():
+            if s is not n and r.colliderect(s.rect):
+                if dx > 0:
+                    n.x = s.rect.left - n.w
+                elif dx < 0:
+                    n.x = s.rect.right
+                n.vx = 0 if n.type != "Enemy" else -n.vx
+                if n.type == "Enemy":
+                    n.flip = not n.flip
+                r = n.rect
+        n.y += dy
+        r = n.rect
+        n.on_ground = False
+        for s in self.solids():
+            if s is not n and r.colliderect(s.rect):
+                if dy > 0:
+                    n.y = s.rect.top - n.h
+                    n.on_ground = True
+                elif dy < 0:
+                    n.y = s.rect.bottom
+                n.vy = 0
+                r = n.rect
+
+    def update(self, dt):
+        self.keys = pygame.key.get_pressed()
+        k = self.keys
+        for n in list(self.nodes):
+            if not n.alive:
+                continue
+            t = n.type
+            if t == "Player":
+                speed = float(n.p.get("speed", 260))
+                left = k[pygame.K_LEFT] or k[pygame.K_a]
+                right = k[pygame.K_RIGHT] or k[pygame.K_d]
+                if n.p.get("mode", "platformer") == "topdown":
+                    up = k[pygame.K_UP] or k[pygame.K_w]
+                    down = k[pygame.K_DOWN] or k[pygame.K_s]
+                    vx, vy = (right - left) * speed, (down - up) * speed
+                    if vx and vy:
+                        vx, vy = vx * 0.7071, vy * 0.7071
+                    self.move_collide(n, vx * dt, 0)
+                    self.move_collide(n, 0, vy * dt)
+                else:
+                    n.vx = (right - left) * speed
+                    n.vy = min(n.vy + self.gravity * dt, 1400)
+                    self.move_collide(n, n.vx * dt, 0)
+                    self.move_collide(n, 0, n.vy * dt)
+                if right and not left:
+                    n.flip = False
+                elif left and not right:
+                    n.flip = True
+                if n.y > float(S.get("kill_y", H * 3)):
+                    n.x, n.y = n.start
+                    n.vx = n.vy = 0
+                    self.lives_hit(n)
+            elif t == "Enemy":
+                if not n.vx:
+                    n.vx = float(n.p.get("speed", 90))
+                rng = float(n.p.get("range", 160))
+                if abs(n.x - n.start[0]) > rng:
+                    n.vx = -abs(n.vx) if n.x > n.start[0] else abs(n.vx)
+                    n.flip = n.vx < 0
+                if n.p.get("gravity", True):
+                    n.vy = min(n.vy + self.gravity * dt, 1400)
+                self.move_collide(n, n.vx * dt, 0)
+                self.move_collide(n, 0, n.vy * dt)
+            elif t == "Mover":
+                ax, ay = float(n.p.get("dx", 120)), float(n.p.get("dy", 0))
+                per = max(0.2, float(n.p.get("period", 3)))
+                ph = math.sin(pygame.time.get_ticks() / 1000.0 * 2 * math.pi / per)
+                n.x, n.y = n.start[0] + ax * ph, n.start[1] + ay * ph
+            self.call(n, "on_update", dt)
+        players = self.find_all("Player")
+        for pl in players:
+            for o in self.nodes:
+                if o is pl or not o.alive or not pl.rect.colliderect(o.rect):
+                    continue
+                if o.type == "Coin":
+                    o.alive = False
+                    self.score += int(o.p.get("value", 1))
+                    if o.p.get("sound"):
+                        self.play(o.p["sound"])
+                elif o.type == "Enemy":
+                    if pl.vy > 0 and pl.rect.bottom - o.rect.top < 18 and o.p.get("stompable", True):
+                        o.alive = False
+                        pl.vy = -float(pl.p.get("jump", 620)) * 0.6
+                        self.score += int(o.p.get("value", 5))
+                    else:
+                        pl.x, pl.y = pl.start
+                        pl.vx = pl.vy = 0
+                        self.lives_hit(pl)
+                elif o.type == "Goal":
+                    self.win(o.p.get("message", "You win!"))
+                self.call(pl, "on_collide", o)
+                self.call(o, "on_collide", pl)
+        self.nodes = [n for n in self.nodes if n.alive]
+        cam = next((n for n in self.nodes if n.type == "Camera"), None)
+        tgt = self.find(cam.p.get("follow", "Player")) if cam else (players[0] if players and S.get("camera_follow", True) else None)
+        if tgt:
+            cx, cy = tgt.x + tgt.w / 2 - W / 2, tgt.y + tgt.h / 2 - H / 2
+            sm = 1 - math.exp(-dt * 8)
+            self.cam[0] += (cx - self.cam[0]) * sm
+            self.cam[1] += (cy - self.cam[1]) * sm
+
+    def lives_hit(self, pl):
+        lives = int(pl.p.get("lives", 3)) - 1
+        pl.p["lives"] = lives
+        if lives <= 0:
+            self.lose()
+
+    def draw(self):
+        screen.fill(self.bg)
+        cx, cy = self.cam
+        for n in sorted(self.nodes, key=lambda n: float(n.d.get("z", 0))):
+            if not n.visible or n.type == "Camera":
+                continue
+            fixed = n.type == "Text" and n.p.get("hud", True)
+            x, y = (n.x, n.y) if fixed else (n.x - cx, n.y - cy)
+            if n.type == "Text":
+                txt = str(n.p.get("text", "Text")).replace("{score}", str(self.score))
+                pl = self.find_all("Player")
+                txt = txt.replace("{lives}", str(pl[0].p.get("lives", 3)) if pl else "")
+                for k2, v in self.vars.items():
+                    txt = txt.replace("{%s}" % k2, str(v))
+                screen.blit(font(int(n.p.get("size", 32))).render(txt, True, color(n.color, (255, 255, 255))), (x, y))
+                continue
+            img = image(n.image, n.w, n.h, n.flip) if n.image else None
+            if img:
+                screen.blit(img, (x, y))
+            elif n.type == "Coin":
+                pygame.draw.ellipse(screen, color(n.color, (242, 184, 75)), (x, y, n.w, n.h))
+            else:
+                pygame.draw.rect(screen, color(n.color), (x, y, n.w, n.h), border_radius=int(n.p.get("radius", 6)))
+            if self.debug:
+                pygame.draw.rect(screen, (255, 80, 80), (x, y, n.w, n.h), 1)
+        if self.debug:
+            screen.blit(font(22).render("FPS %d  nodes %d" % (clock.get_fps(), len(self.nodes)), True, (255, 230, 120)), (8, H - 24))
+        if self.won or self.lost:
+            s = pygame.Surface((W, H), pygame.SRCALPHA)
+            s.fill((0, 0, 0, 150))
+            screen.blit(s, (0, 0))
+            t = font(64).render(self.message, True, (255, 255, 255))
+            screen.blit(t, (W / 2 - t.get_width() / 2, H / 2 - 50))
+            t2 = font(28).render("R = play again   Esc = quit", True, (220, 220, 220))
+            screen.blit(t2, (W / 2 - t2.get_width() / 2, H / 2 + 20))
+
+
+AUTO = int(os.environ.get("LEGEND_AUTOPLAY", "0") or 0)    # self-test: plays by itself for N frames, then reports
+
+
+class AutoKeys:
+    def __init__(self, frame, mode):
+        self.f, self.mode = frame, mode
+
+    def __getitem__(self, k):
+        if self.mode == "topdown":
+            return k == (pygame.K_RIGHT if (self.f // 90) % 2 == 0 else pygame.K_DOWN)
+        return k == pygame.K_RIGHT
+
+
+def main():
+    game = Game()
+    for n in list(game.nodes):
+        game.call(n, "on_start")
+    frame = 0
+    while True:
+        dt = min(clock.tick(60) / 1000.0, 1 / 20)
+        if AUTO:
+            frame += 1
+            dt = 1 / 60.0
+            if frame >= AUTO:
+                pl = game.find_all("Player")
+                print("AUTOPLAY_DONE " + json.dumps(dict(score=game.score, won=game.won, lost=game.lost, nodes=len(game.nodes),
+                                                         player=[round(pl[0].x), round(pl[0].y)] if pl else None, vars=game.vars)))
+                pygame.quit()
+                return
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT or (e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE):
+                pygame.quit()
+                return
+            if e.type == pygame.KEYDOWN:
+                if e.key == pygame.K_F1:
+                    game.debug = not game.debug
+                if e.key == pygame.K_r and (game.won or game.lost):
+                    game = Game()
+                    for n in list(game.nodes):
+                        game.call(n, "on_start")
+                    continue
+                for pl in game.find_all("Player"):
+                    if e.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w) and pl.p.get("mode", "platformer") != "topdown" and pl.on_ground:
+                        pl.vy = -float(pl.p.get("jump", 620))
+                        if pl.p.get("jump_sound"):
+                            game.play(pl.p["jump_sound"])
+                for n in list(game.nodes):
+                    game.call(n, "on_key", pygame.key.name(e.key))
+        if not (game.won or game.lost):
+            if AUTO:
+                pygame.key.get_pressed = (lambda f=frame, m=(game.find_all("Player")[0].p.get("mode", "platformer") if game.find_all("Player") else ""): AutoKeys(f, m))
+                for pl in game.find_all("Player"):
+                    if frame % 45 == 0 and pl.on_ground and pl.p.get("mode", "platformer") != "topdown":
+                        pl.vy = -float(pl.p.get("jump", 620))
+            game.update(dt)
+        game.draw()
+        pygame.display.flip()
+
+
+main()
+'''
+
+# ======================================================================================================
+# Legend Engine: a 2D game engine inside Legend Code. The editor is Tk; games run with pygame in their own window.
+# A project is a folder: project.lgame + scenes/*.json + scripts/*.py + assets/*. The runtime ships inside this file.
+# ======================================================================================================
+ENGINE_DIR = os.path.join(HOME, "Documents", "Legend Engine") if os.path.isdir(os.path.join(HOME, "Documents")) else os.path.join(HOME, "Legend Engine")
+ENGINE_TYPES = {
+    "Player": dict(w=40, h=56, color="#4fc3f7", props=dict(mode="platformer", speed=260, jump=620, lives=3)),
+    "Solid": dict(w=240, h=32, color="#5b6478", props=dict(radius=4)),
+    "Coin": dict(w=22, h=22, color="#f2b84b", props=dict(value=1)),
+    "Enemy": dict(w=40, h=36, color="#ef5350", props=dict(speed=90, range=160, gravity=True, stompable=True, value=5)),
+    "Goal": dict(w=40, h=64, color="#66bb6a", props=dict(message="You win!")),
+    "Mover": dict(w=120, h=24, color="#8d6e63", props=dict(dx=120, dy=0, period=3)),
+    "Sprite": dict(w=64, h=64, color="#7aa2f7", props=dict(radius=6)),
+    "Text": dict(w=220, h=40, color="#ffffff", props=dict(text="Score: {score}", size=32, hud=True)),
+    "Camera": dict(w=40, h=40, color="#9e9e9e", props=dict(follow="Player")),
+}
+ENGINE_HINT = {"Player": "Arrows / WASD + Space", "Solid": "Walls & ground", "Coin": "Collect for points", "Enemy": "Patrols; stomp it",
+               "Goal": "Reach it to win", "Mover": "Moving platform", "Sprite": "Image / decoration", "Text": "{score} {lives}",
+               "Camera": "Follows a node"}
+SCRIPT_TEMPLATE = '''# Script for "{name}".  self = this node, game = the running game.
+# Handy: self.x self.y self.vx self.vy self.w self.h self.p[...] (its properties)  self.destroy()  self.touching("Enemy")
+#        game.score  game.key("space")  game.find("Player")  game.spawn({{...}})  game.play("assets/x.wav")  game.win()  game.lose()
+
+
+def on_start(self, game):
+    pass
+
+
+def on_update(self, game, dt):
+    pass
+
+
+def on_collide(self, game, other):
+    pass
+
+
+def on_key(self, game, key):
+    pass
+'''
+
+
+def engine_template(kind):
+    N = []
+
+    def add(t, x, y, **kw):
+        d = dict(ENGINE_TYPES[t])
+        node = dict(id=len(N) + 1, type=t, name=kw.pop("name", t if t not in [n["type"] for n in N] else "%s %d" % (t, len(N) + 1)),
+                    x=x, y=y, w=kw.pop("w", d["w"]), h=kw.pop("h", d["h"]), color=kw.pop("color", d["color"]), z=0,
+                    props=dict(d["props"], **kw))
+        N.append(node)
+    if kind == "platformer":
+        add("Solid", 0, 480, w=1600, h=60, name="Ground")
+        add("Solid", 260, 380, w=160, h=24, name="Ledge 1")
+        add("Solid", 500, 300, w=160, h=24, name="Ledge 2")
+        add("Mover", 760, 340, name="Lift", dx=120)
+        add("Solid", 1080, 260, w=200, h=24, name="Ledge 3")
+        add("Player", 80, 400)
+        for i, (x, y) in enumerate([(320, 340), (560, 260), (800, 300), (1150, 220), (1300, 440)]):
+            add("Coin", x, y, name="Coin %d" % (i + 1))
+        add("Enemy", 620, 444, name="Slime")
+        add("Goal", 1500, 416, name="Flag")
+        add("Text", 16, 12, name="Score", text="Score: {score}   Lives: {lives}")
+        return dict(bg="#1b2233", gravity=1800, nodes=N)
+    if kind == "topdown":
+        add("Solid", 0, 0, w=960, h=24, name="Wall top")
+        add("Solid", 0, 516, w=960, h=24, name="Wall bottom")
+        add("Solid", 0, 0, w=24, h=540, name="Wall left")
+        add("Solid", 936, 0, w=24, h=540, name="Wall right")
+        add("Solid", 400, 180, w=160, h=160, name="Rock", color="#6d5d4b")
+        add("Player", 100, 240, mode="topdown", w=36, h=36)
+        for i, (x, y) in enumerate([(200, 80), (700, 100), (820, 420), (300, 440), (620, 260)]):
+            add("Coin", x, y, name="Coin %d" % (i + 1))
+        add("Enemy", 700, 400, name="Bat", gravity=False, stompable=False, range=120)
+        add("Text", 40, 36, name="Score", text="Coins: {score}")
+        return dict(bg="#22301f", gravity=0, camera_follow=False, nodes=N)
+    add("Text", 40, 40, name="Title", text="My game", size=48)
+    return dict(bg="#1b1f2a", gravity=1800, nodes=N)
+
+
+class EngineView:
+    """The engine screen: it covers the editor while open; 'Back to code' returns to the editor exactly as it was."""
+
+    def __init__(self, app):
+        self.app = app
+        self.root = app.root
+        self.proj = None
+        self.P = {}
+        self.S = {"nodes": []}
+        self.sel = None
+        self.zoom, self.cam = 0.75, [-40.0, -40.0]
+        self.grid, self.snap = 16, True
+        self.undo, self.redo = [], []
+        self.proc = None
+        self.q = queue.Queue()
+        self._save_job = None
+        self._imgs = {}
+        self.build()
+
+    # ---------------- layout ----------------
+    def build(self):
+        th = T()
+        fam = self.app.ui_font.cget("family")
+        self.f = f = tk.Frame(self.root, bg=th["bg"])
+        top = tk.Frame(f, bg=th["panel"], height=52)
+        top.pack(fill="x")
+        top.pack_propagate(False)
+        Btn(top, "Back to code", self.close, kind="outline", role="panel", height=32, padx=12).pack(side="left", padx=(12, 6), pady=10)
+        tk.Label(top, text="Legend", font=(fam, fs(15), "bold"), bg=th["panel"], fg=th["fg"]).pack(side="left", padx=(10, 0))
+        tk.Label(top, text="Engine", font=(fam, fs(15), "bold"), bg=th["panel"], fg=th["accent"]).pack(side="left", padx=(4, 12))
+        self.title_l = tk.Label(top, text="", font=(fam, fs(11)), bg=th["panel"], fg=th["muted"])
+        self.title_l.pack(side="left")
+        self.play_b = Btn(top, "Play", self.play, icon="run", kind="success", role="panel", height=32, padx=16)
+        self.play_b.pack(side="left", padx=(24, 4), pady=10)
+        self.stop_b = Btn(top, "Stop", self.stop, icon="stop", kind="danger", role="panel", height=32, padx=12)
+        self.stop_b.pack(side="left", padx=4, pady=10)
+        self.stop_b.set_enabled(False)
+        for txt, cmd in (("Open…", self.open_dialog), ("New game", self.new_dialog), ("Save", lambda: self.save(True))):
+            Btn(top, txt, cmd, kind="ghost", role="panel", height=32, padx=10).pack(side="right", padx=4, pady=10)
+        self.snap_b = Btn(top, "Snap: on", self.toggle_snap, kind="ghost", role="panel", height=32, padx=10)
+        self.snap_b.pack(side="right", padx=4)
+        body = tk.Frame(f, bg=th["bg"])
+        body.pack(fill="both", expand=True)
+        # left: add + scene tree
+        left = tk.Frame(body, bg=th["panel"], width=230)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        tk.Label(left, text=tr("Add"), font=(fam, fs(10), "bold"), bg=th["panel"], fg=th["muted"], anchor="w").pack(fill="x", padx=14, pady=(12, 4))
+        grid = tk.Frame(left, bg=th["panel"])
+        grid.pack(fill="x", padx=10)
+        for i, t in enumerate(ENGINE_TYPES):
+            b = Btn(grid, t, lambda t=t: self.add_node(t), kind="outline", role="panel", height=28, padx=6, tip=ENGINE_HINT.get(t, ""))
+            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3)
+        grid.columnconfigure(0, weight=1)
+        grid.columnconfigure(1, weight=1)
+        tk.Label(left, text=tr("Scene"), font=(fam, fs(10), "bold"), bg=th["panel"], fg=th["muted"], anchor="w").pack(fill="x", padx=14, pady=(14, 4))
+        self.tree = tk.Listbox(left, bg=th["panel2"], fg=th["fg"], selectbackground=th["sel"], selectforeground=th["fg"], bd=0,
+                               highlightthickness=0, activestyle="none", font=(fam, fs(10)), exportselection=False)
+        self.tree.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.tree.bind("<<ListboxSelect>>", self.on_tree)
+        # right: inspector
+        self.right = tk.Frame(body, bg=th["panel"], width=290)
+        self.right.pack(side="right", fill="y")
+        self.right.pack_propagate(False)
+        # bottom: output
+        mid = tk.Frame(body, bg=th["bg"])
+        mid.pack(side="left", fill="both", expand=True)
+        self.log_t = tk.Text(mid, height=7, bg=th["panel2"], fg=th["muted"], bd=0, highlightthickness=0, font=(self.app.font.cget("family"), fs(10)),
+                             padx=10, pady=6, state="disabled")
+        self.log_t.pack(side="bottom", fill="x")
+        self.log_t.tag_configure("err", foreground=th["red"])
+        self.cv = tk.Canvas(mid, bg=mix(th["bg"], "#000000", .25), highlightthickness=0, cursor="arrow")
+        self.cv.pack(fill="both", expand=True)
+        c = self.cv
+        c.bind("<Configure>", lambda e: self.draw())
+        c.bind("<Button-1>", self.on_down)
+        c.bind("<B1-Motion>", self.on_drag)
+        c.bind("<ButtonRelease-1>", self.on_up)
+        for b in ("<Button-2>", "<Button-3>"):
+            c.bind(b, self.pan_start)
+        for b in ("<B2-Motion>", "<B3-Motion>"):
+            c.bind(b, self.pan_move)
+        c.bind("<MouseWheel>", self.on_wheel)
+        c.bind("<Button-4>", lambda e: self.zoom_at(e, 1.1))
+        c.bind("<Button-5>", lambda e: self.zoom_at(e, 1 / 1.1))
+        for seq, fn in (("<Delete>", self.delete), ("<BackSpace>", self.delete), ("<Control-d>", self.duplicate),
+                        ("<Control-z>", self.do_undo), ("<Control-y>", self.do_redo), ("<Control-s>", lambda e=None: self.save(True)),
+                        ("<Left>", lambda e: self.nudge(-1, 0, e)), ("<Right>", lambda e: self.nudge(1, 0, e)),
+                        ("<Up>", lambda e: self.nudge(0, -1, e)), ("<Down>", lambda e: self.nudge(0, 1, e)), ("<F5>", lambda e: self.play())):
+            c.bind(seq, lambda e, fn=fn: self._key(fn, e))
+        self.inspect()
+
+    def _key(self, fn, e):
+        try:
+            fn(e)
+        except TypeError:
+            fn()
+        return "break"
+
+    # ---------------- open / close with the transition ----------------
+    def open(self, origin=None):
+        """Circle wipe from the button in the accent colour -> loading screen -> the engine slides in."""
+        th = T()
+        r = self.root
+        ov = tk.Canvas(r, highlightthickness=0, bd=0, bg=th["bg"])
+        ov.place(x=0, y=0, relwidth=1, relheight=1)
+        tk.Misc.tkraise(ov)
+        r.update_idletasks()
+        W, H = max(r.winfo_width(), 400), max(r.winfo_height(), 300)
+        ox, oy = origin or (W // 2, 30)
+        R = math.hypot(max(ox, W - ox), max(oy, H - oy)) + 20
+        ov.configure(bg=self.app.theme["bg"])
+        fam = self.app.ui_font.cget("family")
+        steps = [tr("Starting the engine…"), tr("Loading your project…"), tr("Preparing the scene…"), tr("Ready")]
+
+        def wipe(p):
+            if not ov.winfo_exists():
+                return
+            ov.delete("all")
+            rr = R * p
+            ov.create_oval(ox - rr, oy - rr, ox + rr, oy + rr, fill=th["accent"], outline="")
+
+        def loading():
+            if not ov.winfo_exists():
+                return
+            dark = mix(th["bg"], "#000000", .35)
+            t0 = time.perf_counter()
+
+            def frame(p):
+                if not ov.winfo_exists():
+                    return
+                ov.delete("all")
+                ov.configure(bg=mix(th["accent"], dark, min(1, p * 4)))
+                cy = H / 2 - 30
+                s = 34 + 6 * math.sin(p * 9)
+                ov.create_rectangle(W / 2 - s, cy - 70 - s, W / 2 + s, cy - 70 + s, outline=th["accent"], width=3)
+                ov.create_rectangle(W / 2 - s * .45, cy - 70 - s * .45, W / 2 + s * .45, cy - 70 + s * .45, fill=th["accent"], outline="")
+                ov.create_text(W / 2 - 4, cy + 10, text="Legend", anchor="e", font=(fam, 30, "bold"), fill="#ffffff")
+                ov.create_text(W / 2 + 4, cy + 10, text="Engine", anchor="w", font=(fam, 30, "bold"), fill=th["accent"])
+                bw = min(420, W * .5)
+                ov.create_rectangle(W / 2 - bw / 2, cy + 60, W / 2 + bw / 2, cy + 66, fill=mix(dark, "#ffffff", .12), outline="")
+                ov.create_rectangle(W / 2 - bw / 2, cy + 60, W / 2 - bw / 2 + bw * p, cy + 66, fill=th["accent"], outline="")
+                ov.create_text(W / 2, cy + 90, text=steps[min(len(steps) - 1, int(p * len(steps)))], font=(fam, 12), fill=mix(dark, "#ffffff", .7))
+
+            def done():
+                if not ov.winfo_exists():
+                    return
+                if self.proj is None:
+                    self.load_last()
+                self.f.place(x=0, y=0, relwidth=1, relheight=1)
+                tk.Misc.tkraise(self.f)
+                tk.Misc.tkraise(ov)
+                self.draw()
+
+                def slide(p):
+                    if ov.winfo_exists():
+                        ov.place_configure(rely=-p)
+                tween(("engine-reveal",), 380, slide, lambda: ov.winfo_exists() and ov.destroy(), ease_in_out)
+                self.cv.focus_set()
+            tween(("engine-load",), 1100, frame, done, ease=lambda p: p)
+        tween(("engine-wipe",), 420, wipe, loading, ease_in_out)
+        self.app.engine_open = True
+
+    def close(self):
+        self.save()
+
+        def slide(p):
+            if self.f.winfo_exists():
+                self.f.place_configure(rely=p)
+        tween(("engine-close",), 340, slide, lambda: self.f.place_forget(), ease_in_out)
+        self.app.engine_open = False
+
+    # ---------------- project files ----------------
+    def load_last(self):
+        last = self.app.cfg.get("engine_project")
+        if last and os.path.isfile(os.path.join(last, "project.lgame")):
+            self.load(last)
+        else:
+            self.create("My First Game", "platformer")
+
+    def create(self, name, kind):
+        base = os.path.join(ENGINE_DIR, re.sub(r"[^\w\- ]", "", name).strip() or "Game")
+        path, i = base, 2
+        while os.path.exists(path):
+            path, i = "%s %d" % (base, i), i + 1
+        for d in ("scenes", "scripts", "assets"):
+            os.makedirs(os.path.join(path, d), exist_ok=True)
+        P = dict(name=name, width=960, height=540, main_scene="main", engine=1)
+        with open(os.path.join(path, "project.lgame"), "w", encoding="utf-8") as f:
+            json.dump(P, f, indent=1)
+        with open(os.path.join(path, "scenes", "main.json"), "w", encoding="utf-8") as f:
+            json.dump(engine_template(kind), f, indent=1)
+        self.load(path)
+        self.log(tr("New project: %s") % path)
+
+    def load(self, path):
+        try:
+            with open(os.path.join(path, "project.lgame"), encoding="utf-8") as f:
+                self.P = json.load(f)
+            with open(os.path.join(path, "scenes", self.P.get("main_scene", "main") + ".json"), encoding="utf-8") as f:
+                self.S = json.load(f)
+        except (OSError, ValueError) as e:
+            self.app.toast(tr("Could not open the project") + ": " + str(e)[:80], "error")
+            return
+        self.proj = path
+        self.app.cfg["engine_project"] = path
+        self.S.setdefault("nodes", [])
+        self.sel, self.undo, self.redo = None, [], []
+        self.title_l.configure(text="%s  ·  %s" % (self.P.get("name", "Game"), path))
+        self.refresh()
+
+    def save(self, announce=False):
+        if not self.proj:
+            return
+        try:
+            for name, obj in (("project.lgame", self.P), (os.path.join("scenes", self.P.get("main_scene", "main") + ".json"), self.S)):
+                p = os.path.join(self.proj, name)
+                with open(p + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(obj, f, indent=1)
+                os.replace(p + ".tmp", p)
+            if announce:
+                self.app.toast(tr("Game saved"), "success", 1500)
+        except OSError as e:
+            self.app.toast(tr("Could not save") + ": " + str(e)[:80], "error")
+
+    def changed(self, snapshot=True):
+        if snapshot:
+            self.undo.append(json.dumps(self.S["nodes"]))
+            self.undo = self.undo[-100:]
+            self.redo = []
+        if self._save_job:
+            self.root.after_cancel(self._save_job)
+        self._save_job = self.root.after(800, self.save)
+
+    def new_dialog(self):
+        th = T()
+        w = tk.Toplevel(self.root)
+        w.title(tr("New game"))
+        w.configure(bg=th["bg"])
+        w.transient(self.root)
+        fam = self.app.ui_font.cget("family")
+        tk.Label(w, text=tr("Name"), bg=th["bg"], fg=th["fg"], font=(fam, fs(11))).pack(anchor="w", padx=24, pady=(20, 4))
+        var = tk.StringVar(value="My Game")
+        e = tk.Entry(w, textvariable=var, bg=th["panel2"], fg=th["fg"], insertbackground=th["fg"], relief="flat", font=(fam, fs(12)), width=32)
+        e.pack(padx=24, ipady=5)
+        tk.Label(w, text=tr("Start from"), bg=th["bg"], fg=th["fg"], font=(fam, fs(11))).pack(anchor="w", padx=24, pady=(16, 6))
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(padx=20, pady=(0, 22))
+        for label, kind in (("Platformer", "platformer"), ("Top-down", "topdown"), ("Empty", "empty")):
+            Btn(row, label, lambda k=kind: (self.create(var.get(), k), w.destroy()), kind="primary" if kind == "platformer" else "outline",
+                role="bg", height=34, padx=16).pack(side="left", padx=4)
+        e.focus_set()
+
+    def open_dialog(self):
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(parent=self.root, title=tr("Open a Legend Engine game"), initialdir=ENGINE_DIR,
+                                       filetypes=[("Legend Engine project", "project.lgame")])
+        if p:
+            self.load(os.path.dirname(p))
+
+    # ---------------- nodes ----------------
+    def nodes(self):
+        return self.S["nodes"]
+
+    def node(self, nid):
+        return next((n for n in self.nodes() if n.get("id") == nid), None)
+
+    def add_node(self, t):
+        d = ENGINE_TYPES[t]
+        cw, ch = self.cv.winfo_width(), self.cv.winfo_height()
+        x, y = self.to_world(cw / 2, ch / 2)
+        nid = max([n.get("id", 0) for n in self.nodes()] + [0]) + 1
+        names = {n.get("name") for n in self.nodes()}
+        name, i = t, 2
+        while name in names:
+            name, i = "%s %d" % (t, i), i + 1
+        self.changed()
+        self.nodes().append(dict(id=nid, type=t, name=name, x=self.snapv(x - d["w"] / 2), y=self.snapv(y - d["h"] / 2), w=d["w"], h=d["h"],
+                                 color=d["color"], z=0, props=dict(d["props"])))
+        self.sel = nid
+        self.refresh()
+
+    def delete(self, e=None):
+        if self.sel is None:
+            return
+        self.changed()
+        self.S["nodes"] = [n for n in self.nodes() if n.get("id") != self.sel]
+        self.sel = None
+        self.refresh()
+
+    def duplicate(self, e=None):
+        n = self.node(self.sel)
+        if not n:
+            return
+        self.changed()
+        c = json.loads(json.dumps(n))
+        c["id"] = max(m.get("id", 0) for m in self.nodes()) + 1
+        c["name"] = n["name"] + " copy"
+        c["x"] += self.grid * 2
+        c["y"] += self.grid * 2
+        self.nodes().append(c)
+        self.sel = c["id"]
+        self.refresh()
+
+    def nudge(self, dx, dy, e=None):
+        n = self.node(self.sel)
+        if not n:
+            return
+        step = self.grid if self.snap else 1
+        self.changed()
+        n["x"] += dx * step
+        n["y"] += dy * step
+        self.refresh(tree=False)
+
+    def do_undo(self, e=None):
+        if self.undo:
+            self.redo.append(json.dumps(self.S["nodes"]))
+            self.S["nodes"] = json.loads(self.undo.pop())
+            self.changed(snapshot=False)
+            self.refresh()
+
+    def do_redo(self, e=None):
+        if self.redo:
+            self.undo.append(json.dumps(self.S["nodes"]))
+            self.S["nodes"] = json.loads(self.redo.pop())
+            self.changed(snapshot=False)
+            self.refresh()
+
+    def toggle_snap(self):
+        self.snap = not self.snap
+        self.snap_b.text = tr("Snap: on") if self.snap else tr("Snap: off")
+        try:
+            self.snap_b.paint()
+        except Exception:
+            pass
+
+    def snapv(self, v):
+        return round(v / self.grid) * self.grid if self.snap else round(v)
+
+    # ---------------- view ----------------
+    def to_screen(self, x, y):
+        return (x - self.cam[0]) * self.zoom, (y - self.cam[1]) * self.zoom
+
+    def to_world(self, sx, sy):
+        return sx / self.zoom + self.cam[0], sy / self.zoom + self.cam[1]
+
+    def refresh(self, tree=True):
+        if tree:
+            self.tree.delete(0, "end")
+            self._order = []
+            for n in self.nodes():
+                self.tree.insert("end", "  %s   ·  %s" % (n.get("name"), n.get("type")))
+                self._order.append(n.get("id"))
+            if self.sel in self._order:
+                i = self._order.index(self.sel)
+                self.tree.selection_clear(0, "end")
+                self.tree.selection_set(i)
+                self.tree.see(i)
+        self.draw()
+        self.inspect()
+
+    def draw(self):
+        c, th = self.cv, T()
+        c.delete("all")
+        W, H = int(self.P.get("width", 960)), int(self.P.get("height", 540))
+        cw, ch = c.winfo_width(), c.winfo_height()
+        bgc = self.S.get("bg", "#1b1f2a")
+        x0, y0 = self.to_screen(0, 0)
+        x1, y1 = self.to_screen(W, H)
+        c.create_rectangle(x0, y0, x1, y1, fill=bgc, outline="")
+        g = self.grid * self.zoom
+        if g >= 7:
+            col = mix(bgc, "#ffffff", .06)
+            wx0, wy0 = self.to_world(0, 0)
+            wx1, wy1 = self.to_world(cw, ch)
+            gx = math.floor(wx0 / self.grid) * self.grid
+            while gx <= wx1:
+                sx = (gx - self.cam[0]) * self.zoom
+                c.create_line(sx, 0, sx, ch, fill=col)
+                gx += self.grid
+            gy = math.floor(wy0 / self.grid) * self.grid
+            while gy <= wy1:
+                sy = (gy - self.cam[1]) * self.zoom
+                c.create_line(0, sy, cw, sy, fill=col)
+                gy += self.grid
+        c.create_rectangle(x0, y0, x1, y1, outline=th["accent"], dash=(6, 4))
+        c.create_text(x0 + 4, y0 - 4, text="%dx%d %s" % (W, H, tr("screen")), anchor="sw", fill=th["muted"], font=(self.app.ui_font.cget("family"), 9))
+        fam = self.app.ui_font.cget("family")
+        for n in sorted(self.nodes(), key=lambda n: float(n.get("z", 0))):
+            sx, sy = self.to_screen(n["x"], n["y"])
+            ex, ey = sx + n["w"] * self.zoom, sy + n["h"] * self.zoom
+            t = n.get("type")
+            col = n.get("color", "#cccccc")
+            img = self.tk_image(n) if n.get("image") else None
+            if img:
+                c.create_image(sx, sy, image=img, anchor="nw")
+            elif t == "Coin":
+                c.create_oval(sx, sy, ex, ey, fill=col, outline="")
+            elif t == "Text":
+                c.create_text(sx, sy, text=str(n.get("props", {}).get("text", "Text")), anchor="nw", fill=col,
+                              font=(fam, max(6, int(int(n.get("props", {}).get("size", 32)) * self.zoom * .75))))
+            elif t == "Camera":
+                c.create_rectangle(sx, sy, ex, ey, outline=col, dash=(3, 3))
+                c.create_text((sx + ex) / 2, (sy + ey) / 2, text="CAM", fill=col, font=(fam, 8))
+            else:
+                c.create_rectangle(sx, sy, ex, ey, fill=col, outline=mix(col, "#000000", .3))
+                if t in ("Player", "Enemy", "Goal") and self.zoom > .4:
+                    c.create_text((sx + ex) / 2, (sy + ey) / 2, text=t[0], fill=mix(col, "#000000", .55), font=(fam, max(7, int(14 * self.zoom)), "bold"))
+            if n.get("id") == self.sel:
+                c.create_rectangle(sx - 2, sy - 2, ex + 2, ey + 2, outline=th["accent"], width=2)
+                c.create_rectangle(ex - 5, ey - 5, ex + 5, ey + 5, fill=th["accent"], outline="")
+                c.create_text(sx, sy - 6, text=n.get("name"), anchor="sw", fill=th["accent"], font=(fam, 9, "bold"))
+
+    def tk_image(self, n):
+        path = os.path.join(self.proj or "", n["image"])
+        key = (path, int(n["w"] * self.zoom), int(n["h"] * self.zoom))
+        if key in self._imgs:
+            return self._imgs[key]
+        try:
+            img = tk.PhotoImage(file=path)
+            fx, fy = img.width() / max(1, key[1]), img.height() / max(1, key[2])
+            if fx > 1 or fy > 1:
+                img = img.subsample(max(1, int(round(fx))), max(1, int(round(fy))))
+            elif fx < 1 and fy < 1:
+                img = img.zoom(max(1, int(1 / max(fx, fy))))
+        except tk.TclError:
+            img = None
+        if len(self._imgs) > 200:
+            self._imgs.clear()
+        self._imgs[key] = img
+        return img
+
+    def hit(self, sx, sy):
+        x, y = self.to_world(sx, sy)
+        for n in sorted(self.nodes(), key=lambda n: float(n.get("z", 0)), reverse=True):
+            if n["x"] <= x <= n["x"] + n["w"] and n["y"] <= y <= n["y"] + n["h"]:
+                return n
+        return None
+
+    def on_down(self, e):
+        self.cv.focus_set()
+        n = self.node(self.sel)
+        self.mode = None
+        if n:
+            ex, ey = self.to_screen(n["x"] + n["w"], n["y"] + n["h"])
+            if abs(e.x - ex) < 8 and abs(e.y - ey) < 8:
+                self.mode, self.start = "resize", (e.x, e.y, n["w"], n["h"])
+                self.before = json.dumps(self.S["nodes"])
+                return
+        n = self.hit(e.x, e.y)
+        self.sel = n.get("id") if n else None
+        if n:
+            wx, wy = self.to_world(e.x, e.y)
+            self.mode, self.start = "move", (wx - n["x"], wy - n["y"])
+            self.before = json.dumps(self.S["nodes"])
+        self.refresh()
+
+    def on_drag(self, e):
+        n = self.node(self.sel)
+        if not n or not getattr(self, "mode", None):
+            return
+        if self.mode == "move":
+            wx, wy = self.to_world(e.x, e.y)
+            n["x"], n["y"] = self.snapv(wx - self.start[0]), self.snapv(wy - self.start[1])
+        else:
+            sx, sy, w0, h0 = self.start
+            n["w"] = max(4, self.snapv(w0 + (e.x - sx) / self.zoom))
+            n["h"] = max(4, self.snapv(h0 + (e.y - sy) / self.zoom))
+        self.draw()
+
+    def on_up(self, e):
+        if getattr(self, "mode", None) and json.dumps(self.S["nodes"]) != self.before:
+            self.undo.append(self.before)
+            self.undo = self.undo[-100:]
+            self.redo = []
+            self.changed(snapshot=False)
+            self.inspect()
+        self.mode = None
+
+    def pan_start(self, e):
+        self._pan = (e.x, e.y, self.cam[0], self.cam[1])
+
+    def pan_move(self, e):
+        x, y, cx, cy = self._pan
+        self.cam = [cx - (e.x - x) / self.zoom, cy - (e.y - y) / self.zoom]
+        self.draw()
+
+    def on_wheel(self, e):
+        if e.state & 0x4 or e.state & 0x8:
+            self.zoom_at(e, 1.1 if e.delta > 0 else 1 / 1.1)
+        elif e.state & 0x1:
+            self.cam[0] -= (e.delta / (120 if abs(e.delta) >= 120 else 1)) * 40 / self.zoom
+            self.draw()
+        else:
+            self.zoom_at(e, 1.1 if e.delta > 0 else 1 / 1.1)
+
+    def zoom_at(self, e, k):
+        wx, wy = self.to_world(e.x, e.y)
+        self.zoom = max(0.15, min(4.0, self.zoom * k))
+        self.cam = [wx - e.x / self.zoom, wy - e.y / self.zoom]
+        self.draw()
+
+    def on_tree(self, e=None):
+        s = self.tree.curselection()
+        if s and s[0] < len(self._order):
+            self.sel = self._order[s[0]]
+            self.draw()
+            self.inspect()
+
+    # ---------------- inspector ----------------
+    def inspect(self):
+        th = T()
+        fr = self.right
+        for w in fr.winfo_children():
+            w.destroy()
+        fam = self.app.ui_font.cget("family")
+        n = self.node(self.sel)
+
+        def head(t):
+            tk.Label(fr, text=t, font=(fam, fs(10), "bold"), bg=th["panel"], fg=th["muted"], anchor="w").pack(fill="x", padx=16, pady=(14, 4))
+        if not n:
+            head(tr("Game"))
+            self.field(fr, "Name", self.P.get("name", ""), lambda v: self.P.__setitem__("name", v))
+            self.field(fr, "Width", self.P.get("width", 960), lambda v: self.P.__setitem__("width", int(float(v))))
+            self.field(fr, "Height", self.P.get("height", 540), lambda v: self.P.__setitem__("height", int(float(v))))
+            self.color_field(fr, "Background", self.S.get("bg", "#1b1f2a"), lambda v: self.S.__setitem__("bg", v))
+            self.field(fr, "Gravity", self.S.get("gravity", 1800), lambda v: self.S.__setitem__("gravity", float(v)))
+            tk.Label(fr, text=tr("Click a thing in the scene to edit it.\nWheel = zoom · right-drag = move the view\nDelete · Ctrl+D copy · Ctrl+Z undo · F5 play"),
+                     justify="left", bg=th["panel"], fg=th["muted"], font=(fam, fs(9)), anchor="w").pack(fill="x", padx=16, pady=16)
+            return
+        head("%s  ·  %s" % (n.get("type"), tr("properties")))
+        self.field(fr, "Name", n.get("name", ""), lambda v: n.__setitem__("name", v), tree=True)
+        row = tk.Frame(fr, bg=th["panel"])
+        row.pack(fill="x")
+        for k in ("x", "y", "w", "h"):
+            self.field(row, k.upper(), n.get(k, 0), lambda v, k=k: n.__setitem__(k, float(v)), small=True)
+        self.field(fr, "Layer (z)", n.get("z", 0), lambda v: n.__setitem__("z", float(v)))
+        self.color_field(fr, "Color", n.get("color", "#cccccc"), lambda v: n.__setitem__("color", v))
+        imr = tk.Frame(fr, bg=th["panel"])
+        imr.pack(fill="x", padx=16, pady=4)
+        tk.Label(imr, text=tr("Image"), bg=th["panel"], fg=th["fg"], font=(fam, fs(10)), width=10, anchor="w").pack(side="left")
+        Btn(imr, os.path.basename(n.get("image", "")) or "Choose…", lambda: self.pick_image(n), kind="outline", role="panel", height=26, padx=8).pack(side="left")
+        if n.get("image"):
+            Btn(imr, "×", lambda: (self.changed(), n.pop("image", None), self.refresh(tree=False)), kind="ghost", role="panel", height=26, padx=6).pack(side="left")
+        props = n.setdefault("props", {})
+        if props:
+            head(tr("Behaviour"))
+        for k, v in list(props.items()):
+            if k == "mode":
+                self.choice(fr, k, v, ("platformer", "topdown"), lambda val, k=k: props.__setitem__(k, val))
+            elif isinstance(v, bool):
+                self.check(fr, k, v, lambda val, k=k: props.__setitem__(k, val))
+            elif isinstance(v, (int, float)):
+                self.field(fr, k, v, lambda val, k=k, t=type(v): props.__setitem__(k, t(float(val))))
+            else:
+                self.field(fr, k, v, lambda val, k=k: props.__setitem__(k, val))
+        head(tr("Script"))
+        sr = tk.Frame(fr, bg=th["panel"])
+        sr.pack(fill="x", padx=16)
+        Btn(sr, "Edit script" if n.get("script") else "Add script", lambda: self.edit_script(n), kind="primary", role="panel", height=28, padx=12).pack(side="left")
+        if n.get("script"):
+            tk.Label(sr, text=n["script"], bg=th["panel"], fg=th["muted"], font=(fam, fs(9))).pack(side="left", padx=8)
+
+    def _commit(self, setter, var, tree=False):
+        try:
+            before = json.dumps([self.S, self.P])
+            nodes_before = json.dumps(self.S["nodes"])
+            setter(var.get())
+            if before != json.dumps([self.S, self.P]):
+                self.undo.append(nodes_before)
+                self.undo = self.undo[-100:]
+                self.changed(snapshot=False)
+                self.refresh(tree=tree)
+        except (ValueError, TypeError):
+            self.app.toast(tr("That value doesn't fit here"), "warn", 1800)
+
+    def field(self, parent, label, value, setter, small=False, tree=False):
+        th = T()
+        fam = self.app.ui_font.cget("family")
+        r = tk.Frame(parent, bg=th["panel"])
+        r.pack(side="left" if small else "top", fill="x", padx=(16, 0) if small else 16, pady=3, expand=small)
+        tk.Label(r, text=tr(label) if not small else label, bg=th["panel"], fg=th["fg"] if not small else th["muted"], font=(fam, fs(10)),
+                 width=3 if small else 10, anchor="w").pack(side="left")
+        var = tk.StringVar(value=str(int(value) if isinstance(value, float) and value.is_integer() else value))
+        e = tk.Entry(r, textvariable=var, bg=th["panel2"], fg=th["fg"], insertbackground=th["fg"], relief="flat", font=(fam, fs(10)),
+                     width=5 if small else 16, highlightthickness=1, highlightbackground=th["border"], highlightcolor=th["accent"])
+        e.pack(side="left", fill="x", expand=True, ipady=3)
+        e.bind("<Return>", lambda ev: self._commit(setter, var, tree))
+        e.bind("<FocusOut>", lambda ev: self._commit(setter, var, tree))
+
+    def color_field(self, parent, label, value, setter):
+        th = T()
+        fam = self.app.ui_font.cget("family")
+        r = tk.Frame(parent, bg=th["panel"])
+        r.pack(fill="x", padx=16, pady=3)
+        tk.Label(r, text=tr(label), bg=th["panel"], fg=th["fg"], font=(fam, fs(10)), width=10, anchor="w").pack(side="left")
+        sw = tk.Label(r, text="      ", bg=value, cursor="hand2", relief="flat", bd=0)
+        sw.pack(side="left", ipady=4)
+        tk.Label(r, text=value, bg=th["panel"], fg=th["muted"], font=(fam, fs(9))).pack(side="left", padx=8)
+
+        def pick(e=None):
+            from tkinter import colorchooser
+            col = colorchooser.askcolor(color=value, parent=self.root)
+            if col and col[1]:
+                self.changed()
+                setter(col[1])
+                self.refresh(tree=False)
+        sw.bind("<Button-1>", pick)
+
+    def check(self, parent, label, value, setter):
+        th = T()
+        var = tk.BooleanVar(value=value)
+        cb = tk.Checkbutton(parent, text=label, variable=var, bg=th["panel"], fg=th["fg"], selectcolor=th["panel2"], activebackground=th["panel"],
+                            activeforeground=th["fg"], anchor="w", font=(self.app.ui_font.cget("family"), fs(10)),
+                            command=lambda: (self.changed(), setter(var.get()), self.draw()))
+        cb.pack(fill="x", padx=14, pady=2)
+
+    def choice(self, parent, label, value, options, setter):
+        th = T()
+        fam = self.app.ui_font.cget("family")
+        r = tk.Frame(parent, bg=th["panel"])
+        r.pack(fill="x", padx=16, pady=3)
+        tk.Label(r, text=label, bg=th["panel"], fg=th["fg"], font=(fam, fs(10)), width=10, anchor="w").pack(side="left")
+        for o in options:
+            Btn(r, o, lambda o=o: (self.changed(), setter(o), self.inspect()), kind="primary" if o == value else "outline", role="panel",
+                height=26, padx=8).pack(side="left", padx=2)
+
+    def pick_image(self, n):
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(parent=self.root, title=tr("Choose an image"), filetypes=[("Images", "*.png *.gif"), ("All", "*.*")])
+        if not p:
+            return
+        dst = os.path.join(self.proj, "assets", os.path.basename(p))
+        try:
+            if os.path.abspath(p) != os.path.abspath(dst):
+                shutil.copy(p, dst)
+        except OSError as e:
+            self.app.toast(str(e)[:80], "error")
+            return
+        self.changed()
+        n["image"] = "assets/" + os.path.basename(p)
+        self.refresh(tree=False)
+
+    def edit_script(self, n):
+        if not n.get("script"):
+            fn = re.sub(r"[^\w]", "_", n["name"]).strip("_").lower() or "node"
+            rel = "scripts/%s.py" % fn
+            path = os.path.join(self.proj, rel)
+            if not os.path.exists(path):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(SCRIPT_TEMPLATE.format(name=n["name"]))
+            self.changed()
+            n["script"] = rel
+            self.save()
+        self.close()
+        self.app.open_file(os.path.join(self.proj, n["script"]))
+        self.app.toast(tr("Script opened - press 'Game Engine' to go back to your scene"), "info", 5000)
+
+    # ---------------- play ----------------
+    def log(self, text, err=False):
+        t = self.log_t
+        t.configure(state="normal")
+        t.insert("end", text.rstrip("\n") + "\n", "err" if err else "")
+        t.see("end")
+        t.configure(state="disabled")
+
+    def play(self, e=None):
+        if not self.proj:
+            return
+        self.save()
+        rt = os.path.join(self.proj, ".legend")
+        os.makedirs(rt, exist_ok=True)
+        with open(os.path.join(rt, "runtime.py"), "w", encoding="utf-8") as f:
+            f.write(ENGINE_RUNTIME)
+        py = find_python(self.app.cfg)
+        if not py:
+            self.app.toast(tr("Python is not installed"), "error")
+            return
+        r = subprocess.run([py, "-c", "import pygame"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+        if r.returncode != 0:
+            self.log(tr("Installing pygame (one time)…"))
+            self.app.pip_install("pygame", after=self.play)
+            return
+        self.stop()
+        self.log("▶ " + tr("Playing") + " — Esc " + tr("to quit") + ", F1 " + tr("shows hitboxes"))
+        env = dict(os.environ, PYGAME_HIDE_SUPPORT_PROMPT="1", PYTHONUNBUFFERED="1")
+        try:
+            self.proc = subprocess.Popen([py, os.path.join(rt, "runtime.py"), self.proj], cwd=self.proj, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+        except OSError as e:
+            self.log(str(e), True)
+            return
+        self.play_b.set_enabled(False)
+        self.stop_b.set_enabled(True)
+        proc = self.proc
+
+        def reader():
+            for line in proc.stdout:
+                self.q.put(line)
+            self.q.put(None)
+        threading.Thread(target=reader, daemon=True).start()
+        self.root.after(100, self.pump)
+
+    def pump(self):
+        try:
+            while True:
+                line = self.q.get_nowait()
+                if line is None:
+                    self.log("■ " + tr("Game closed"))
+                    self.play_b.set_enabled(True)
+                    self.stop_b.set_enabled(False)
+                    self.proc = None
+                    return
+                self.log(line, err=("Error" in line or "Traceback" in line or line.startswith("  File")))
+        except queue.Empty:
+            pass
+        if self.proc:
+            self.root.after(100, self.pump)
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+
 class App:
     MENUS = ("File", "Edit", "View", "Run", "AI", "Tools", "Help")
 
@@ -7766,6 +8964,9 @@ class App:
         self.build_btn = Btn(self.topbar, "Build", lambda: self.run_current(build_only=True), icon="build", kind="outline", role="bar",
                              height=32, padx=12, tip="Build / check only (F7)")
         self.build_btn.pack(side="left", padx=(6, 0), pady=9)
+        self.engine_btn = Btn(self.topbar, "Game Engine", lambda: self.open_engine(), kind="ai", role="bar", height=32, padx=12,
+                              tip="Legend Engine - make 2D games")
+        self.engine_btn.pack(side="left", padx=(10, 0), pady=9)
         # right side first, so it keeps its room when the window is narrow
         self.ai_btn = Btn(self.topbar, "Ask AI", self.toggle_ai, icon="ai", kind="ai", role="bar", height=32, padx=12, tip="Assistant (Ctrl+L)")
         self.ai_btn.pack(side="right", padx=(6, 12), pady=9)
@@ -7951,6 +9152,17 @@ class App:
             return
         if not self.popup:                       # hover to open: a short pause so passing over the bar doesn't pop menus
             self._menu_hover_job = self.root.after(140, lambda: self._menu_hover_open(name, chip))
+
+    def open_engine(self):
+        eng = getattr(self, "_engine", None)
+        if eng is None:
+            eng = self._engine = EngineView(self)
+        try:
+            b = self.engine_btn
+            origin = (b.winfo_rootx() - self.root.winfo_rootx() + b.winfo_width() // 2, b.winfo_rooty() - self.root.winfo_rooty() + b.winfo_height() // 2)
+        except (tk.TclError, AttributeError):
+            origin = None
+        eng.open(origin)
 
     def open_academy(self):
         a = getattr(self, "_academy", None)
@@ -8179,7 +9391,7 @@ class App:
                     ("AI settings…", "", lambda: self.open_settings("AI"))]
         if name == "Tools":
             X = self._xform
-            return [("Legend Academy", "", self.open_academy), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
+            return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
                     ("Remove duplicate lines", "", lambda: X(lambda t: "\n".join(dict.fromkeys(t.split("\n"))))),
                     ("Trim trailing spaces", "", lambda: X(lambda t: "\n".join(l.rstrip() for l in t.split("\n")))),
                     ("Tabs to spaces", "", lambda: X(lambda t: t.expandtabs(int(self.cfg.get("tab_size", 4))))), None,
@@ -9068,7 +10280,7 @@ class App:
                 self.root.after(300, poll)
         poll()
 
-    def pip_install(self, pkg):
+    def pip_install(self, pkg, after=None):
         py = find_python(self.cfg)
         if not py:
             self.toast(tr("Python is not installed"), "error")
@@ -9108,7 +10320,7 @@ class App:
                     self.toast(tr("Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)") % pkg, "info", 8000)
                 else:
                     self.toast(tr("%s installed - running again") % pkg, "success")
-                self.run_current()
+                (after or self.run_current)()
         self._bg_job(tr("Installing %s…") % pkg, work, done)
 
     def install_compiler(self):
