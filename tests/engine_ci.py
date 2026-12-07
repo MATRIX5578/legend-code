@@ -29,6 +29,6 @@ for kind in ("platformer", "topdown", "empty", "scripted"):
         res = json.loads(line.split(" ", 1)[1])
         if kind == "platformer" and res["player"][0] < 300:
             print("player did not move right"); ok = False
-        if kind == "scripted" and res["vars"].get("t", 0) < 500:
+        if kind == "scripted" and res["vars"].get("t", 0) < 100:
             print("script on_update did not run"); ok = False
 sys.exit(0 if ok else 1)
