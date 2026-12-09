@@ -2909,8 +2909,8 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
     a.run(key, ms, step, done, ease, delay)
 
 
-MAC_POPUP_STYLE = "plain"
-MAC_POPUP_FOCUS = "1"
+MAC_POPUP_STYLE = "override"         # tested on a real Mac (Tk 9): borderless, no title bar
+MAC_POPUP_FOCUS = "0"
 
 
 def borderless(w):
@@ -2938,9 +2938,13 @@ def show_window(w, x, y, dy=-8, ms=150):
         ease = ease_out
         if a is not None and a.on and a.cfg.get("anim_level") == "expressive":
             dy, ease = dy * 2.2, ease_out_back
-        if a is not None and a.on and IS_MAC:
+        if IS_MAC:
+            # macOS (Tk 9) leaves a freshly shown borderless window blank until it is forced to draw once
             w.geometry("+%d+%d" % (x, y))
             w.deiconify()
+            w.lift()
+            w.update_idletasks()
+            w.update()
             return
         if a is not None and a.on:
             w.attributes("-alpha", 0.0)
