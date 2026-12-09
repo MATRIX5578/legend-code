@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 30                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 31                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -2954,12 +2954,18 @@ def show_window(w, x, y, dy=-8, ms=150):
         if a is not None and a.on and a.cfg.get("anim_level") == "expressive":
             dy, ease = dy * 2.2, ease_out_back
         if IS_MAC:
-            # macOS (Tk 9) leaves a freshly shown borderless window blank until it is forced to draw once
-            w.geometry("+%d+%d" % (x, y))
+            # macOS (Tk 9) leaves a freshly shown borderless window blank until it is forced to draw once;
+            # then it glides the last few pixels into place (moving a window is cheap there, fading it is not)
+            sy = y + (int(dy) if (a is not None and a.on) else 0)
+            w.geometry("+%d+%d" % (x, sy))
             w.deiconify()
             w.lift()
             w.update_idletasks()
             w.update()
+            if sy != y:
+                def mstep(p):
+                    w.geometry("+%d+%d" % (x, int(round(sy + (y - sy) * ease_out_quint(p)))))
+                tween(("win", str(w)), max(120, ms), mstep, lambda: w.geometry("+%d+%d" % (x, y)), ease=lambda p: p)
             return
         if a is not None and a.on:
             w.attributes("-alpha", 0.0)

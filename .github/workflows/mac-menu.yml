@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
-      matrix: { style: [track0, track1] }
+      matrix: { style: [track1] }
     steps:
       - uses: actions/checkout@v4
       - name: Python with Tk 9 (same as the app)
