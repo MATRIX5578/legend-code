@@ -8,9 +8,10 @@ def run():
         app.root.geometry("1100x700+0+0"); app.root.update(); time.sleep(1)
         app.open_menu("AI", app.menu_chips["AI"]); shot("1-open")
         p = app.popup
+        app._hover_menu = None                        # keep it open while the test points at rows
         for i in (2, 4, 6):
             y = p.rows[i]["y"] + 10
-            p.cv.event_generate("<Motion>", x=40, y=y, warp=True)
+            p._motion(type("E", (), {"x": 40, "y": y})())
             shot("2-row%d" % i)
     except Exception:
         import traceback; open(os.path.join(out, "error.txt"), "w").write(traceback.format_exc())
