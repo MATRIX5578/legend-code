@@ -11,6 +11,7 @@
 - New games start with real sprites (hero, slime, coins, trees, clouds) instead of coloured boxes.
 
 ## Also
+- Moving platforms and flying enemies now follow the game's own clock: they pause with the game and behave the same on every computer.
 - The home page animation no longer jumps left and right when you click the Legend Code logo.
 
 Already installed? It updates itself (Windows and Mac).
