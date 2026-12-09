@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 28                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 29                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -657,6 +657,12 @@ STR_AR.update({"Tools": "أدوات", "Sort lines": "ترتيب الأسطر", "
                "Could not do that": "ما قدرت أسويها", "Nothing to change": "ما فيه شي يتغير", "Lines": "الأسطر", "Words": "الكلمات", "Characters": "الحروف",
                "Save the file first": "احفظ الملف أول", "Expressive (strongest)": "قوية (الأقوى)"})
 STR_AR.update({"Custom colour…": "لون مخصص…", "Custom colour": "لون مخصص"})
+STR_AR.update({"Output": "المخرجات", "FileSystem": "الملفات", "+ Add node": "+ إضافة عنصر", "Library": "المكتبة", "Fit view": "ملء العرض",
+               "Undo": "تراجع", "Redo": "إعادة", "Save script": "حفظ السكربت", "Open in code editor": "افتح في محرر الأكواد",
+               "No script open - pick a node and press 'Add script'": "ما فيه سكربت مفتوح - اختر عنصر واضغط 'إضافة سكربت'",
+               "Script saved": "انحفظ السكربت", "Nothing matches": "ما فيه نتائج", "%s added to the scene": "انضاف %s للمشهد", "All": "الكل",
+               "Ground": "أرضيات", "Walls": "جدران", "Characters": "شخصيات", "Enemies": "أعداء", "Items": "أغراض", "Hazards": "مخاطر",
+               "Interactive": "تفاعلي", "Decor": "زينة"})
 STR_AR.update({"Game Engine": "محرك الألعاب", "Back to code": "رجوع للكود", "Play": "تشغيل", "Open…": "فتح…", "New game": "لعبة جديدة",
                "Save": "حفظ", "Add": "إضافة", "Scene": "المشهد", "Game": "اللعبة", "properties": "الخصائص", "Behaviour": "السلوك", "Script": "السكربت",
                "Edit script": "تعديل السكربت", "Add script": "إضافة سكربت", "Name": "الاسم", "Width": "العرض", "Height": "الارتفاع",
@@ -2903,11 +2909,20 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
     a.run(key, ms, step, done, ease, delay)
 
 
+MAC_POPUP_STYLE = "plain"
+
+
 def borderless(w):
     """Frameless window. On macOS a plain override-redirect window can't take keyboard focus, so use the native style."""
     if IS_MAC:
+        style = os.environ.get("LEGEND_MACSTYLE", MAC_POPUP_STYLE)
         try:
-            w.tk.call("::tk::unsupported::MacWindowStyle", "style", w._w, "plain", "none")
+            if style == "override":
+                w.wm_overrideredirect(True)
+            elif style == "help":
+                w.tk.call("::tk::unsupported::MacWindowStyle", "style", w._w, "help", "none")
+            else:
+                w.tk.call("::tk::unsupported::MacWindowStyle", "style", w._w, "plain", "none")
             return
         except tk.TclError:
             pass
@@ -6766,6 +6781,8 @@ class WelcomePage(tk.Frame):
             pass
 
     def _layout(self, e=None):
+        if getattr(self, "_intro_on", False):          # the entrance animation owns the position until it ends
+            return
         w = max(self.canvas.winfo_width(), 1)
         self.canvas.coords(self.win, w / 2, 210)
         self._hero(w)
@@ -6796,12 +6813,18 @@ class WelcomePage(tk.Frame):
         """Entrance: the hero fades in while the content glides up (instant when animations are off)."""
         def go():
             try:
-                w = max(self.canvas.winfo_width(), 1)
+                self.update_idletasks()
 
                 def step(p):
+                    w = max(self.canvas.winfo_width(), 1)      # read every frame: the page may still be settling its size
                     self.canvas.coords(self.win, w / 2, 210 + 30 * (1 - p))
                     self._hero(w, p)
-                tween(("welcome", id(self)), 700, step, self._layout, ease=ease_out_expo)
+                self._intro_on = True
+
+                def end():
+                    self._intro_on = False
+                    self._layout()
+                tween(("welcome", id(self)), 700, step, end, ease=ease_out_expo)
                 self.cards.play_intro()
             except tk.TclError:
                 pass
@@ -7343,12 +7366,21 @@ def color(c, default=(200, 200, 200)):
         return default
 
 
-def image(path, w, h, flip=False):
-    key = (path, int(w), int(h), flip)
+def image(path, w, h, flip=False, pixel=False, tile=0):
+    key = (path, int(w), int(h), flip, pixel, tile)
     if key not in IMG_CACHE:
         try:
             img = pygame.image.load(os.path.join(PROJ, path)).convert_alpha()
-            img = pygame.transform.smoothscale(img, (max(1, int(w)), max(1, int(h))))
+            scale = pygame.transform.scale if pixel else pygame.transform.smoothscale
+            if tile:                                   # repeat the texture across the whole size (ground, walls)
+                t = scale(img, (int(tile), int(tile)))
+                surf = pygame.Surface((max(1, int(w)), max(1, int(h))), pygame.SRCALPHA)
+                for yy in range(0, int(h), int(tile)):
+                    for xx in range(0, int(w), int(tile)):
+                        surf.blit(t, (xx, yy))
+                img = surf
+            else:
+                img = scale(img, (max(1, int(w)), max(1, int(h))))
             if flip:
                 img = pygame.transform.flip(img, True, False)
             IMG_CACHE[key] = img
@@ -7471,7 +7503,7 @@ class Game:
                 n.script = None
 
     def solids(self):
-        return [n for n in self.nodes if n.alive and n.type in ("Solid", "Platform", "Mover")]
+        return [n for n in self.nodes if n.alive and (n.type in ("Solid", "Platform", "Mover") or (n.type == "Door" and not n.vars.get("open")))]
 
     def move_collide(self, n, dx, dy):
         n.x += dx
@@ -7538,10 +7570,16 @@ class Game:
                 if abs(n.x - n.start[0]) > rng:
                     n.vx = -abs(n.vx) if n.x > n.start[0] else abs(n.vx)
                     n.flip = n.vx < 0
-                if n.p.get("gravity", True):
+                if n.p.get("fly", False):                  # flyers bob up and down instead of falling
+                    t_ = pygame.time.get_ticks() / 1000.0
+                    n.y = n.start[1] + float(n.p.get("bob", 30)) * math.sin(t_ * 2.5 + n.start[0] * 0.01)
+                    n.x += n.vx * dt
+                elif n.p.get("gravity", True):
                     n.vy = min(n.vy + self.gravity * dt, 1400)
-                self.move_collide(n, n.vx * dt, 0)
-                self.move_collide(n, 0, n.vy * dt)
+                    self.move_collide(n, n.vx * dt, 0)
+                    self.move_collide(n, 0, n.vy * dt)
+                else:
+                    self.move_collide(n, n.vx * dt, 0)
             elif t == "Mover":
                 ax, ay = float(n.p.get("dx", 120)), float(n.p.get("dy", 0))
                 per = max(0.2, float(n.p.get("period", 3)))
@@ -7551,7 +7589,7 @@ class Game:
         players = self.find_all("Player")
         for pl in players:
             for o in self.nodes:
-                if o is pl or not o.alive or not pl.rect.colliderect(o.rect):
+                if o is pl or not o.alive or not pl.rect.inflate(4, 4).colliderect(o.rect):
                     continue
                 if o.type == "Coin":
                     o.alive = False
@@ -7569,6 +7607,30 @@ class Game:
                         self.lives_hit(pl)
                 elif o.type == "Goal":
                     self.win(o.p.get("message", "You win!"))
+                elif o.type == "Hazard":
+                    pl.x, pl.y = pl.start
+                    pl.vx = pl.vy = 0
+                    self.lives_hit(pl)
+                elif o.type == "Bouncer" and pl.vy >= 0:
+                    pl.vy = -float(o.p.get("power", 1000))
+                    if o.p.get("sound"):
+                        self.play(o.p["sound"])
+                elif o.type == "Pickup":
+                    o.alive = False
+                    kind = o.p.get("kind", "gem")
+                    if kind == "life":
+                        pl.p["lives"] = int(pl.p.get("lives", 3)) + 1
+                    elif kind == "key":
+                        self.vars["keys"] = self.vars.get("keys", 0) + 1
+                    else:
+                        self.score += int(o.p.get("value", 5))
+                elif o.type == "Checkpoint":
+                    pl.start = (o.x, o.y + o.h - pl.h)
+                    o.vars["hit"] = True
+                elif o.type == "Door" and not o.vars.get("open") and self.vars.get("keys", 0) > 0:
+                    self.vars["keys"] -= 1
+                    o.vars["open"] = True
+                    o.visible = False
                 self.call(pl, "on_collide", o)
                 self.call(o, "on_collide", pl)
         self.nodes = [n for n in self.nodes if n.alive]
@@ -7602,11 +7664,17 @@ class Game:
                     txt = txt.replace("{%s}" % k2, str(v))
                 screen.blit(font(int(n.p.get("size", 32))).render(txt, True, color(n.color, (255, 255, 255))), (x, y))
                 continue
-            img = image(n.image, n.w, n.h, n.flip) if n.image else None
+            img = image(n.image, n.w, n.h, n.flip, n.p.get("pixel", False), float(n.p.get("tile", 0) or 0)) if n.image else None
             if img:
                 screen.blit(img, (x, y))
-            elif n.type == "Coin":
+            elif n.type in ("Coin", "Pickup"):
                 pygame.draw.ellipse(screen, color(n.color, (242, 184, 75)), (x, y, n.w, n.h))
+            elif n.type == "Hazard":
+                c_ = color(n.color, (230, 80, 80))
+                k_ = max(1, int(n.w // 16))
+                for i_ in range(k_):
+                    bx = x + i_ * n.w / k_
+                    pygame.draw.polygon(screen, c_, [(bx, y + n.h), (bx + n.w / k_ / 2, y), (bx + n.w / k_, y + n.h)])
             else:
                 pygame.draw.rect(screen, color(n.color), (x, y, n.w, n.h), border_radius=int(n.p.get("radius", 6)))
             if self.debug:
@@ -7685,6 +7753,391 @@ def main():
 main()
 '''
 
+# ------------------------------------------------------------------------------------------------------
+# Built-in asset library: pixel-art sprites drawn by code (16x16 grid, saved as crisp 32x32 PNGs, no download).
+# ------------------------------------------------------------------------------------------------------
+LIB_VERSION = 3
+LIB_DIR = os.path.join(HOME, ".legend_engine", "library_v%d" % LIB_VERSION)
+
+
+class Pix:
+    def __init__(self, n=16):
+        self.n, self.g = n, {}
+
+    def p(self, x, y, c):
+        if 0 <= x < self.n and 0 <= y < self.n and c:
+            self.g[(int(x), int(y))] = c
+
+    def rect(self, x0, y0, x1, y1, c):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.p(x, y, c)
+
+    def disc(self, cx, cy, r, c, sx=1.0, sy=1.0):
+        for y in range(self.n):
+            for x in range(self.n):
+                if ((x + .5 - cx) / sx) ** 2 + ((y + .5 - cy) / sy) ** 2 <= r * r:
+                    self.p(x, y, c)
+
+    def rows(self, art, pal, ox=0, oy=0):
+        for y, row in enumerate(art):
+            for x, ch in enumerate(row):
+                if ch in pal:
+                    self.p(ox + x, oy + y, pal[ch])
+
+    def save(self, path, scale=2):
+        n = self.n * scale
+        img = tk.PhotoImage(width=n, height=n)
+        for (x, y), c in self.g.items():
+            img.put(c, to=(x * scale, y * scale, (x + 1) * scale, (y + 1) * scale))
+        img.write(path, format="png")
+
+
+def _bricks(a, b, mortar):
+    P = Pix()
+    P.rect(0, 0, 15, 15, mortar)
+    for row in range(4):
+        y0 = row * 4
+        off = 0 if row % 2 == 0 else 4
+        for k in range(-1, 3):
+            x0 = off + k * 8
+            P.rect(max(0, x0 + 1), y0 + 1, min(15, x0 + 7), y0 + 3, a if (row + k) % 2 else b)
+    return P
+
+
+def _ground(top, top2, dirt, dirt2):
+    P = Pix()
+    P.rect(0, 0, 15, 15, dirt)
+    for (x, y) in ((2, 7), (9, 10), (13, 6), (5, 13), (11, 14), (1, 11)):
+        P.rect(x, y, x + 1, y, dirt2)
+    P.rect(0, 0, 15, 3, top)
+    for x in range(0, 16, 3):
+        P.p(x, 4, top)
+        P.p(x + 1, 0, top2)
+    return P
+
+
+def _blob(body, dark, eye="#ffffff", pupil="#1b1b1b"):
+    P = Pix()
+    P.disc(8, 10, 6.5, body, 1.0, 0.8)
+    P.rect(2, 12, 13, 15, body)
+    P.rect(2, 15, 13, 15, dark)
+    P.rect(4, 8, 6, 10, eye)
+    P.rect(9, 8, 11, 10, eye)
+    P.p(5, 9, pupil)
+    P.p(10, 9, pupil)
+    P.p(6, 5, "#ffffff")
+    return P
+
+
+def _bat():
+    P = Pix()
+    P.rows(["                ",
+            "                ",
+            "  w          w  ",
+            " ww   b  b   ww ",
+            " www bbbbbb www ",
+            "wwwwwbbbbbbwwwww",
+            "wwwwbbebbebbwwww",
+            "ww  bbbbbbbb  ww",
+            "w    bbbbbb    w",
+            "      b  b      "], {"w": "#5b3f8c", "b": "#3a2a5c", "e": "#ffd54f"}, 0, 3)
+    return P
+
+
+def _spider():
+    P = Pix()
+    P.disc(8, 9, 4.5, "#2b2b33")
+    for i, (x, y) in enumerate(((2, 6), (1, 9), (2, 12), (13, 6), (14, 9), (13, 12))):
+        P.rect(min(x, 8), y, max(x, 8), y, "#2b2b33")
+        P.p(x, y + 1, "#2b2b33")
+    P.p(6, 8, "#ff5252")
+    P.p(9, 8, "#ff5252")
+    return P
+
+
+def _robot(body="#90a4ae", dark="#546e7a", eye="#ff5252"):
+    P = Pix()
+    P.rect(4, 3, 11, 9, body)
+    P.rect(5, 5, 10, 7, dark)
+    P.p(6, 6, eye)
+    P.p(9, 6, eye)
+    P.rect(7, 1, 8, 2, dark)
+    P.rect(3, 10, 12, 13, body)
+    P.rect(4, 14, 6, 15, dark)
+    P.rect(9, 14, 11, 15, dark)
+    return P
+
+
+def _ghost():
+    P = Pix()
+    P.disc(8, 7, 5.5, "#eceff1")
+    P.rect(3, 7, 13, 13, "#eceff1")
+    for x in (3, 6, 9, 12):
+        P.p(x, 14, "#eceff1")
+    P.rect(5, 6, 6, 8, "#37474f")
+    P.rect(9, 6, 10, 8, "#37474f")
+    return P
+
+
+def _hero(skin, shirt, pants, hair, cape=None):
+    P = Pix()
+    if cape:
+        P.rect(3, 6, 4, 12, cape)
+    P.rect(5, 1, 10, 3, hair)
+    P.rect(5, 3, 10, 6, skin)
+    P.p(6, 4, "#1b1b1b")
+    P.p(9, 4, "#1b1b1b")
+    P.rect(4, 7, 11, 11, shirt)
+    P.rect(2, 8, 3, 10, skin)
+    P.rect(12, 8, 13, 10, skin)
+    P.rect(5, 12, 7, 15, pants)
+    P.rect(8, 12, 10, 15, pants)
+    return P
+
+
+def _coin(c="#f2b84b", d="#c98a1b"):
+    P = Pix()
+    P.disc(8, 8, 6.5, d)
+    P.disc(8, 8, 5.2, c)
+    P.rect(7, 5, 8, 10, d)
+    P.p(5, 5, "#fff3c4")
+    return P
+
+
+def _gem(c, d, l):
+    P = Pix()
+    P.rows(["   aaaaaaaa   ",
+            "  abbbabbbba  ",
+            " abbbbabbbbba ",
+            "aaaaaaaaaaaaaa",
+            " accccacccca  ",
+            "  acccacccca  ",
+            "   accacca    ",
+            "    acaca     ",
+            "     aca      ",
+            "      a       "], {"a": d, "b": l, "c": c}, 1, 3)
+    return P
+
+
+def _heart():
+    P = Pix()
+    P.rows([" rr   rr ",
+            "rwrr rrrr",
+            "rrrrrrrrr",
+            "rrrrrrrrr",
+            " rrrrrrr ",
+            "  rrrrr  ",
+            "   rrr   ",
+            "    r    "], {"r": "#e53950", "w": "#ffb3c1"}, 3, 4)
+    return P
+
+
+def _key():
+    P = Pix()
+    P.disc(5, 8, 3.5, "#f2b84b")
+    P.rect(4, 7, 5, 8, "#8a6214")
+    P.rect(8, 7, 14, 8, "#f2b84b")
+    P.rect(12, 9, 12, 10, "#f2b84b")
+    P.rect(14, 9, 14, 11, "#f2b84b")
+    return P
+
+
+def _star():
+    P = Pix()
+    P.rows(["       y       ",
+            "      yyy      ",
+            "      yyy      ",
+            "yyyyyyyyyyyyyyy",
+            " yyyyyyyyyyyyy ",
+            "   yyyyyyyyy   ",
+            "   yyyyyyyyy   ",
+            "  yyyy   yyyy  ",
+            "  yy       yy  "], {"y": "#ffd54f"}, 0, 3)
+    return P
+
+
+def _spikes(c="#b0bec5", d="#607d8b"):
+    P = Pix()
+    for k in range(4):
+        x0 = k * 4
+        for y in range(8, 16):
+            w = (y - 8) // 2
+            P.rect(x0 + 2 - w, y, x0 + 1 + w, y, c if w < 2 else d)
+    return P
+
+
+def _lava():
+    P = Pix()
+    P.rect(0, 0, 15, 15, "#e64a19")
+    P.rect(0, 0, 15, 2, "#ffb74d")
+    for (x, y) in ((3, 6), (10, 9), (6, 12), (13, 4)):
+        P.rect(x, y, x + 1, y + 1, "#ffcc80")
+    return P
+
+
+def _spring():
+    P = Pix()
+    P.rect(1, 13, 14, 15, "#546e7a")
+    for i, y in enumerate((11, 9, 7)):
+        P.rect(3 if i % 2 else 4, y, 12 if i % 2 else 11, y, "#cfd8dc")
+    P.rect(2, 4, 13, 6, "#e53935")
+    return P
+
+
+def _door():
+    P = Pix()
+    P.rect(2, 0, 13, 15, "#6d4c41")
+    P.rect(3, 1, 12, 15, "#8d6e63")
+    for y in (4, 9):
+        P.rect(3, y, 12, y, "#6d4c41")
+    P.rect(10, 7, 11, 8, "#f2b84b")
+    return P
+
+
+def _flag(c="#43a047"):
+    P = Pix()
+    P.rect(3, 1, 3, 15, "#cfd8dc")
+    P.rows(["ffffff  ", "fffffff ", "ffffffff", "fffffff ", "ffffff  "], {"f": c}, 4, 1)
+    return P
+
+
+def _crate():
+    P = Pix()
+    P.rect(0, 0, 15, 15, "#8d6e63")
+    P.rect(1, 1, 14, 14, "#a1887f")
+    for i in range(14):
+        P.p(1 + i, 1 + i, "#6d4c41")
+        P.p(14 - i, 1 + i, "#6d4c41")
+    return P
+
+
+def _tree():
+    P = Pix()
+    P.rect(7, 10, 8, 15, "#6d4c41")
+    P.disc(8, 6, 5.5, "#2e7d32")
+    P.disc(6, 5, 2.5, "#43a047")
+    return P
+
+
+def _bush():
+    P = Pix()
+    P.disc(5, 11, 4, "#388e3c")
+    P.disc(10, 11, 4.5, "#43a047")
+    P.rect(1, 13, 14, 15, "#2e7d32")
+    return P
+
+
+def _cloud():
+    P = Pix()
+    P.disc(5, 10, 3.5, "#eceff1")
+    P.disc(9, 8, 4.5, "#ffffff")
+    P.disc(12, 11, 3, "#eceff1")
+    P.rect(3, 11, 14, 13, "#f5f7f8")
+    return P
+
+
+def _torch():
+    P = Pix()
+    P.rect(7, 8, 8, 15, "#6d4c41")
+    P.disc(8, 5, 3, "#ff9800")
+    P.disc(8, 6, 1.8, "#ffeb3b")
+    return P
+
+
+def _rock():
+    P = Pix()
+    P.disc(8, 11, 5.5, "#78909c", 1.2, 0.8)
+    P.disc(6, 9, 2, "#90a4ae")
+    return P
+
+
+def _sign():
+    P = Pix()
+    P.rect(7, 9, 8, 15, "#6d4c41")
+    P.rect(2, 3, 13, 9, "#a1887f")
+    P.rect(4, 5, 11, 5, "#5d4037")
+    P.rect(4, 7, 9, 7, "#5d4037")
+    return P
+
+
+def _plain(c, d):
+    P = Pix()
+    P.rect(0, 0, 15, 15, c)
+    P.rect(0, 15, 15, 15, d)
+    P.rect(15, 0, 15, 15, d)
+    P.rect(0, 0, 15, 0, mix(c, "#ffffff", .25))
+    return P
+
+
+# name, category, type, size (w, h), sprite, extra props
+LIBRARY = [
+    ("Grass ground", "Ground", "Solid", (640, 32), lambda: _ground("#4caf50", "#81c784", "#8d6e63", "#6d4c41"), dict(tile=32)),
+    ("Snow ground", "Ground", "Solid", (640, 32), lambda: _ground("#eceff1", "#ffffff", "#78909c", "#607d8b"), dict(tile=32)),
+    ("Sand ground", "Ground", "Solid", (640, 32), lambda: _ground("#ffe082", "#fff3c4", "#d7b56d", "#c49a4a"), dict(tile=32)),
+    ("Stone platform", "Ground", "Solid", (192, 32), lambda: _plain("#78909c", "#546e7a"), dict(tile=32)),
+    ("Wood platform", "Ground", "Solid", (192, 24), lambda: _bricks("#a1887f", "#8d6e63", "#5d4037"), dict(tile=24)),
+    ("Ice block", "Ground", "Solid", (96, 32), lambda: _plain("#b3e5fc", "#81d4fa"), dict(tile=32)),
+    ("Brick wall", "Walls", "Solid", (64, 192), lambda: _bricks("#c0634a", "#a84f39", "#5d4037"), dict(tile=32)),
+    ("Stone wall", "Walls", "Solid", (64, 192), lambda: _bricks("#90a4ae", "#78909c", "#455a64"), dict(tile=32)),
+    ("Castle wall", "Walls", "Solid", (64, 192), lambda: _bricks("#bcaaa4", "#a1887f", "#5d4037"), dict(tile=32)),
+    ("Crate", "Walls", "Solid", (48, 48), _crate, dict()),
+    ("Moving platform", "Ground", "Mover", (128, 24), lambda: _plain("#8d6e63", "#5d4037"), dict(tile=24)),
+    ("Spikes", "Hazards", "Hazard", (96, 24), _spikes, dict(tile=24)),
+    ("Lava", "Hazards", "Hazard", (192, 32), _lava, dict(tile=32)),
+    ("Slime", "Enemies", "Enemy", (40, 32), lambda: _blob("#66bb6a", "#388e3c"), dict()),
+    ("Red slime", "Enemies", "Enemy", (40, 32), lambda: _blob("#ef5350", "#c62828"), dict(speed=140)),
+    ("Bat", "Enemies", "Enemy", (44, 32), _bat, dict(fly=True, gravity=False, bob=40, stompable=True)),
+    ("Spider", "Enemies", "Enemy", (40, 36), _spider, dict(speed=60, range=100)),
+    ("Robot", "Enemies", "Enemy", (40, 48), lambda: _robot(), dict(speed=70, stompable=False)),
+    ("Ghost", "Enemies", "Enemy", (40, 44), _ghost, dict(fly=True, gravity=False, bob=50, stompable=False)),
+    ("Hero", "Characters", "Player", (40, 52), lambda: _hero("#ffcc80", "#1e88e5", "#37474f", "#5d4037"), dict()),
+    ("Knight", "Characters", "Player", (40, 52), lambda: _hero("#ffcc80", "#90a4ae", "#455a64", "#78909c", "#c62828"), dict()),
+    ("Ninja", "Characters", "Player", (40, 52), lambda: _hero("#ffcc80", "#263238", "#263238", "#263238", "#e53935"), dict(speed=320, jump=680)),
+    ("Robot hero", "Characters", "Player", (40, 52), lambda: _robot("#4fc3f7", "#0277bd", "#ffeb3b"), dict()),
+    ("Top-down hero", "Characters", "Player", (36, 36), lambda: _hero("#ffcc80", "#8e24aa", "#4a148c", "#3e2723"), dict(mode="topdown")),
+    ("Coin", "Items", "Coin", (24, 24), _coin, dict()),
+    ("Gem", "Items", "Pickup", (28, 24), lambda: _gem("#29b6f6", "#0277bd", "#b3e5fc"), dict(kind="gem", value=5)),
+    ("Ruby", "Items", "Pickup", (28, 24), lambda: _gem("#ef5350", "#b71c1c", "#ffcdd2"), dict(kind="gem", value=10)),
+    ("Star", "Items", "Pickup", (30, 28), _star, dict(kind="gem", value=20)),
+    ("Heart", "Items", "Pickup", (28, 26), _heart, dict(kind="life")),
+    ("Key", "Items", "Pickup", (32, 24), _key, dict(kind="key")),
+    ("Spring", "Interactive", "Bouncer", (36, 32), _spring, dict(power=1050)),
+    ("Door", "Interactive", "Door", (40, 64), _door, dict()),
+    ("Checkpoint", "Interactive", "Checkpoint", (32, 56), lambda: _flag("#1e88e5"), dict()),
+    ("Goal flag", "Interactive", "Goal", (36, 64), lambda: _flag("#43a047"), dict(message="You win!")),
+    ("Tree", "Decor", "Sprite", (72, 96), _tree, dict()),
+    ("Bush", "Decor", "Sprite", (56, 36), _bush, dict()),
+    ("Cloud", "Decor", "Sprite", (96, 56), _cloud, dict()),
+    ("Torch", "Decor", "Sprite", (24, 48), _torch, dict()),
+    ("Rock", "Decor", "Sprite", (48, 32), _rock, dict()),
+    ("Sign", "Decor", "Sprite", (40, 40), _sign, dict()),
+    ("Score label", "UI", "Text", (260, 40), None, dict(text="Score: {score}", size=32, hud=True)),
+    ("Lives label", "UI", "Text", (200, 40), None, dict(text="Lives: {lives}", size=32, hud=True)),
+    ("Title", "UI", "Text", (420, 70), None, dict(text="My Game", size=64, hud=True)),
+]
+LIB_CATS = ["All", "Ground", "Walls", "Characters", "Enemies", "Items", "Hazards", "Interactive", "Decor", "UI"]
+
+
+def lib_slug(name):
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def ensure_library():
+    """Draw every library sprite once into LIB_DIR (needs a Tk root). Returns the folder."""
+    os.makedirs(LIB_DIR, exist_ok=True)
+    for name, cat, typ, size, make, props in LIBRARY:
+        if make is None:
+            continue
+        path = os.path.join(LIB_DIR, lib_slug(name) + ".png")
+        if not os.path.exists(path):
+            try:
+                make().save(path)
+            except tk.TclError:
+                pass
+    return LIB_DIR
+
+
 # ======================================================================================================
 # Legend Engine: a 2D game engine inside Legend Code. The editor is Tk; games run with pygame in their own window.
 # A project is a folder: project.lgame + scenes/*.json + scripts/*.py + assets/*. The runtime ships inside this file.
@@ -7700,10 +8153,16 @@ ENGINE_TYPES = {
     "Sprite": dict(w=64, h=64, color="#7aa2f7", props=dict(radius=6)),
     "Text": dict(w=220, h=40, color="#ffffff", props=dict(text="Score: {score}", size=32, hud=True)),
     "Camera": dict(w=40, h=40, color="#9e9e9e", props=dict(follow="Player")),
+    "Hazard": dict(w=96, h=24, color="#e57373", props=dict()),
+    "Bouncer": dict(w=36, h=32, color="#e53935", props=dict(power=1050)),
+    "Pickup": dict(w=26, h=26, color="#29b6f6", props=dict(kind="gem", value=5)),
+    "Door": dict(w=40, h=64, color="#8d6e63", props=dict()),
+    "Checkpoint": dict(w=32, h=56, color="#1e88e5", props=dict()),
 }
 ENGINE_HINT = {"Player": "Arrows / WASD + Space", "Solid": "Walls & ground", "Coin": "Collect for points", "Enemy": "Patrols; stomp it",
                "Goal": "Reach it to win", "Mover": "Moving platform", "Sprite": "Image / decoration", "Text": "{score} {lives}",
-               "Camera": "Follows a node"}
+               "Camera": "Follows a node", "Hazard": "Spikes / lava: hurts", "Bouncer": "Spring: launches up",
+               "Pickup": "Gem, heart or key", "Door": "Opens with a key", "Checkpoint": "Respawn point"}
 SCRIPT_TEMPLATE = '''# Script for "{name}".  self = this node, game = the running game.
 # Handy: self.x self.y self.vx self.vy self.w self.h self.p[...] (its properties)  self.destroy()  self.touching("Enemy")
 #        game.score  game.key("space")  game.find("Player")  game.spawn({{...}})  game.play("assets/x.wav")  game.win()  game.lose()
@@ -7736,7 +8195,7 @@ def engine_template(kind):
                     props=dict(d["props"], **kw))
         N.append(node)
     if kind == "platformer":
-        add("Solid", 0, 480, w=1600, h=60, name="Ground")
+        add("Solid", 0, 480, w=1600, h=32, name="Ground")
         add("Solid", 260, 380, w=160, h=24, name="Ledge 1")
         add("Solid", 500, 300, w=160, h=24, name="Ledge 2")
         add("Mover", 760, 340, name="Lift", dx=120)
@@ -7787,61 +8246,141 @@ class EngineView:
     def build(self):
         th = T()
         fam = self.app.ui_font.cget("family")
+        self.fam = fam
+        dock = th["panel"]
         self.f = f = tk.Frame(self.root, bg=th["bg"])
-        top = tk.Frame(f, bg=th["panel"], height=52)
+        # ---------- top bar: back · logo · workspace tabs (2D / Script / AssetLib) · play ----------
+        top = tk.Frame(f, bg=dock, height=50)
         top.pack(fill="x")
         top.pack_propagate(False)
-        Btn(top, "Back to code", self.close, kind="outline", role="panel", height=32, padx=12).pack(side="left", padx=(12, 6), pady=10)
-        tk.Label(top, text="Legend", font=(fam, fs(15), "bold"), bg=th["panel"], fg=th["fg"]).pack(side="left", padx=(10, 0))
-        tk.Label(top, text="Engine", font=(fam, fs(15), "bold"), bg=th["panel"], fg=th["accent"]).pack(side="left", padx=(4, 12))
-        self.title_l = tk.Label(top, text="", font=(fam, fs(11)), bg=th["panel"], fg=th["muted"])
+        Btn(top, "Back to code", self.close, kind="outline", role="panel", height=30, padx=12).pack(side="left", padx=(12, 6), pady=10)
+        logo = tk.Canvas(top, width=26, height=26, bg=dock, highlightthickness=0)
+        logo.pack(side="left", padx=(8, 4))
+        logo.create_rectangle(3, 3, 23, 23, outline=th["accent"], width=2)
+        logo.create_rectangle(9, 9, 17, 17, fill=th["accent"], outline="")
+        tk.Label(top, text="Legend", font=(fam, fs(14), "bold"), bg=dock, fg=th["fg"]).pack(side="left")
+        tk.Label(top, text="Engine", font=(fam, fs(14), "bold"), bg=dock, fg=th["accent"]).pack(side="left", padx=(4, 14))
+        self.title_l = tk.Label(top, text="", font=(fam, fs(10)), bg=dock, fg=th["muted"])
         self.title_l.pack(side="left")
-        self.play_b = Btn(top, "Play", self.play, icon="run", kind="success", role="panel", height=32, padx=16)
-        self.play_b.pack(side="left", padx=(24, 4), pady=10)
-        self.stop_b = Btn(top, "Stop", self.stop, icon="stop", kind="danger", role="panel", height=32, padx=12)
-        self.stop_b.pack(side="left", padx=4, pady=10)
+        right = tk.Frame(top, bg=dock)
+        right.pack(side="right", padx=8)
+        for txt, cmd in (("Save", lambda: self.save(True)), ("Open…", self.open_dialog), ("New game", self.new_dialog)):
+            Btn(right, txt, cmd, kind="ghost", role="panel", height=30, padx=10).pack(side="right", padx=2, pady=10)
+        self.stop_b = Btn(right, "Stop", self.stop, icon="stop", kind="danger", role="panel", height=30, padx=10)
+        self.stop_b.pack(side="right", padx=(4, 10), pady=10)
         self.stop_b.set_enabled(False)
-        for txt, cmd in (("Open…", self.open_dialog), ("New game", self.new_dialog), ("Save", lambda: self.save(True))):
-            Btn(top, txt, cmd, kind="ghost", role="panel", height=32, padx=10).pack(side="right", padx=4, pady=10)
-        self.snap_b = Btn(top, "Snap: on", self.toggle_snap, kind="ghost", role="panel", height=32, padx=10)
-        self.snap_b.pack(side="right", padx=4)
+        self.play_b = Btn(right, "Play", self.play, icon="run", kind="success", role="panel", height=30, padx=14, tip="Play (F5)")
+        self.play_b.pack(side="right", padx=4, pady=10)
+        tabs = tk.Frame(top, bg=dock)
+        tabs.place(relx=.5, rely=.5, anchor="center")
+        self.ws_btns = {}
+        for name in ("2D", "Script", "AssetLib"):
+            b = Btn(tabs, name, lambda n=name: self.workspace(n), kind="ghost", role="panel", height=30, padx=14)
+            b.pack(side="left", padx=3)
+            self.ws_btns[name] = b
         body = tk.Frame(f, bg=th["bg"])
         body.pack(fill="both", expand=True)
-        # left: add + scene tree
-        left = tk.Frame(body, bg=th["panel"], width=230)
+        # ---------- left docks: Scene (tree) over FileSystem ----------
+        left = tk.Frame(body, bg=dock, width=240)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        tk.Label(left, text=tr("Add"), font=(fam, fs(10), "bold"), bg=th["panel"], fg=th["muted"], anchor="w").pack(fill="x", padx=14, pady=(12, 4))
-        grid = tk.Frame(left, bg=th["panel"])
-        grid.pack(fill="x", padx=10)
-        for i, t in enumerate(ENGINE_TYPES):
-            b = Btn(grid, t, lambda t=t: self.add_node(t), kind="outline", role="panel", height=28, padx=6, tip=ENGINE_HINT.get(t, ""))
-            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3)
-        grid.columnconfigure(0, weight=1)
-        grid.columnconfigure(1, weight=1)
-        tk.Label(left, text=tr("Scene"), font=(fam, fs(10), "bold"), bg=th["panel"], fg=th["muted"], anchor="w").pack(fill="x", padx=14, pady=(14, 4))
-        self.tree = tk.Listbox(left, bg=th["panel2"], fg=th["fg"], selectbackground=th["sel"], selectforeground=th["fg"], bd=0,
-                               highlightthickness=0, activestyle="none", font=(fam, fs(10)), exportselection=False)
-        self.tree.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+        def dock_title(parent, text):
+            tk.Label(parent, text=tr(text), font=(fam, fs(10), "bold"), bg=dock, fg=th["muted"], anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        dock_title(left, "Scene")
+        add = tk.Frame(left, bg=dock)
+        add.pack(fill="x", padx=8)
+        self.add_menu_b = Btn(add, "+ Add node", self.add_menu, kind="primary", role="panel", height=28, padx=10)
+        self.add_menu_b.pack(side="left", padx=2)
+        Btn(add, "Library", lambda: self.workspace("AssetLib"), kind="outline", role="panel", height=28, padx=10).pack(side="left", padx=4)
+        lb = dict(bg=th["panel2"], fg=th["fg"], selectbackground=th["sel"], selectforeground=th["fg"], bd=0, highlightthickness=0,
+                  activestyle="none", font=(fam, fs(10)), exportselection=False)
+        self.tree = tk.Listbox(left, height=14, **lb)
+        self.tree.pack(fill="both", expand=True, padx=8, pady=(8, 4))
         self.tree.bind("<<ListboxSelect>>", self.on_tree)
-        # right: inspector
-        self.right = tk.Frame(body, bg=th["panel"], width=290)
+        dock_title(left, "FileSystem")
+        self.files = tk.Listbox(left, height=9, **lb)
+        self.files.pack(fill="x", padx=8, pady=(0, 10))
+        self.files.bind("<Double-Button-1>", self.on_file_open)
+        # ---------- right dock: Inspector ----------
+        self.right = tk.Frame(body, bg=dock, width=300)
         self.right.pack(side="right", fill="y")
         self.right.pack_propagate(False)
-        # bottom: output
+        # ---------- centre: workspaces + output ----------
         mid = tk.Frame(body, bg=th["bg"])
         mid.pack(side="left", fill="both", expand=True)
-        self.log_t = tk.Text(mid, height=7, bg=th["panel2"], fg=th["muted"], bd=0, highlightthickness=0, font=(self.app.font.cget("family"), fs(10)),
+        self.log_t = tk.Text(mid, height=6, bg=th["panel2"], fg=th["muted"], bd=0, highlightthickness=0, font=(self.app.font.cget("family"), fs(10)),
                              padx=10, pady=6, state="disabled")
         self.log_t.pack(side="bottom", fill="x")
         self.log_t.tag_configure("err", foreground=th["red"])
-        self.cv = tk.Canvas(mid, bg=mix(th["bg"], "#000000", .25), highlightthickness=0, cursor="arrow")
+        tk.Label(mid, text=tr("Output"), font=(fam, fs(9), "bold"), bg=th["panel2"], fg=th["muted"], anchor="w", padx=10).pack(side="bottom", fill="x")
+        self.ws_host = tk.Frame(mid, bg=th["bg"])
+        self.ws_host.pack(fill="both", expand=True)
+        self.ws = {}
+        # 2D
+        w2 = self.ws["2D"] = tk.Frame(self.ws_host, bg=th["bg"])
+        tb = tk.Frame(w2, bg=mix(dock, th["bg"], .5), height=36)
+        tb.pack(fill="x")
+        self.snap_b = Btn(tb, "Snap: on", self.toggle_snap, kind="ghost", role="panel", height=26, padx=10)
+        self.snap_b.pack(side="left", padx=6, pady=4)
+        Btn(tb, "Fit view", self.fit_view, kind="ghost", role="panel", height=26, padx=10).pack(side="left", padx=2)
+        Btn(tb, "Undo", self.do_undo, kind="ghost", role="panel", height=26, padx=8).pack(side="left", padx=2)
+        Btn(tb, "Redo", self.do_redo, kind="ghost", role="panel", height=26, padx=8).pack(side="left", padx=2)
+        self.zoom_l = tk.Label(tb, text="", font=(fam, fs(9)), bg=mix(dock, th["bg"], .5), fg=th["muted"])
+        self.zoom_l.pack(side="right", padx=10)
+        self.cv = tk.Canvas(w2, bg=mix(th["bg"], "#000000", .3), highlightthickness=0, cursor="arrow")
         self.cv.pack(fill="both", expand=True)
+        # Script
+        ws = self.ws["Script"] = tk.Frame(self.ws_host, bg=th["bg"])
+        stb = tk.Frame(ws, bg=mix(dock, th["bg"], .5), height=36)
+        stb.pack(fill="x")
+        self.script_l = tk.Label(stb, text=tr("No script open - pick a node and press 'Add script'"), font=(fam, fs(10)),
+                                 bg=mix(dock, th["bg"], .5), fg=th["muted"])
+        self.script_l.pack(side="left", padx=10)
+        Btn(stb, "Save script", self.save_script, kind="primary", role="panel", height=26, padx=10).pack(side="right", padx=6, pady=4)
+        Btn(stb, "Open in code editor", self.script_to_editor, kind="ghost", role="panel", height=26, padx=10).pack(side="right", padx=2)
+        self.code = tk.Text(ws, bg=th["bg"], fg=th["fg"], insertbackground=th["accent"], bd=0, highlightthickness=0, undo=True,
+                            font=self.app.font, padx=16, pady=12, wrap="none", tabs=(self.app.font.measure("    "),))
+        self.code.pack(fill="both", expand=True)
+        for tag, col in (("kw", th.get("hues", {}).get("ai", th["accent"]) if isinstance(th.get("hues"), dict) else th["accent"]),
+                         ("str", "#9ece6a"), ("com", th["muted"]), ("num", "#ff9e64"), ("fn", "#7aa2f7")):
+            self.code.tag_configure(tag, foreground=col)
+        self.code.bind("<KeyRelease>", lambda e: self.highlight())
+        self.code.bind("<Control-s>", lambda e: (self.save_script(), "break")[1])
+        self.code.bind("<Tab>", lambda e: (self.code.insert("insert", "    "), "break")[1])
+        self.script_path = None
+        # AssetLib
+        wa = self.ws["AssetLib"] = tk.Frame(self.ws_host, bg=th["bg"])
+        atb = tk.Frame(wa, bg=mix(dock, th["bg"], .5))
+        atb.pack(fill="x")
+        self.cat = "All"
+        self.cat_btns = {}
+        cats = tk.Frame(atb, bg=mix(dock, th["bg"], .5))
+        cats.pack(side="left", padx=6, pady=6)
+        for c in LIB_CATS:
+            b = Btn(cats, c, lambda c=c: self.set_cat(c), kind="ghost", role="panel", height=26, padx=8)
+            b.pack(side="left", padx=1)
+            self.cat_btns[c] = b
+        self.lib_q = tk.StringVar()
+        se = tk.Entry(atb, textvariable=self.lib_q, bg=th["panel2"], fg=th["fg"], insertbackground=th["fg"], relief="flat", font=(fam, fs(10)), width=16)
+        se.pack(side="right", padx=10, ipady=3)
+        self.lib_q.trace_add("write", lambda *a: self.draw_lib())
+        self.lib = tk.Canvas(wa, bg=th["bg"], highlightthickness=0)
+        self.lib.pack(fill="both", expand=True)
+        self.lib.bind("<Configure>", lambda e: self.draw_lib())
+        self.lib.bind("<Button-1>", self.lib_click)
+        self.lib.bind("<Motion>", self.lib_hover)
+        self.lib.bind("<MouseWheel>", lambda e: (self.lib.yview_scroll(-1 if e.delta > 0 else 1, "units"), "break")[1])
+        self.lib.bind("<Button-4>", lambda e: self.lib.yview_scroll(-1, "units"))
+        self.lib.bind("<Button-5>", lambda e: self.lib.yview_scroll(1, "units"))
+        self._lib_imgs, self._lib_hit, self._lib_hover = {}, [], None
+        self.cur_ws = None
         c = self.cv
-        c.bind("<Configure>", lambda e: self.draw())
+        c.bind("<Configure>", lambda e: (setattr(self, "_cv_size", (e.width, e.height)), self.draw()))
         c.bind("<Button-1>", self.on_down)
         c.bind("<B1-Motion>", self.on_drag)
         c.bind("<ButtonRelease-1>", self.on_up)
+        c.bind("<Double-Button-1>", lambda e: self.node(self.sel) and self.edit_script(self.node(self.sel)))
         for b in ("<Button-2>", "<Button-3>"):
             c.bind(b, self.pan_start)
         for b in ("<B2-Motion>", "<B3-Motion>"):
@@ -7854,7 +8393,210 @@ class EngineView:
                         ("<Left>", lambda e: self.nudge(-1, 0, e)), ("<Right>", lambda e: self.nudge(1, 0, e)),
                         ("<Up>", lambda e: self.nudge(0, -1, e)), ("<Down>", lambda e: self.nudge(0, 1, e)), ("<F5>", lambda e: self.play())):
             c.bind(seq, lambda e, fn=fn: self._key(fn, e))
+        self._pop = {}
+        self.workspace("2D", animate=False)
         self.inspect()
+
+    # ---------- workspaces ----------
+    def workspace(self, name, animate=True):
+        if name == self.cur_ws:
+            return
+        old = self.ws.get(self.cur_ws)
+        new = self.ws[name]
+        order = ["2D", "Script", "AssetLib"]
+        direction = 1 if (self.cur_ws is None or order.index(name) > order.index(self.cur_ws)) else -1
+        self.cur_ws = name
+        for n, b in self.ws_btns.items():
+            b.kind = "primary" if n == name else "ghost"
+            try:
+                b.paint()
+            except Exception:
+                pass
+        if name == "AssetLib":
+            ensure_library()
+        if old is not None and animate and self.app.anim.on:
+            new.place(relx=direction, rely=0, relwidth=1, relheight=1)
+            old.place(relx=0, rely=0, relwidth=1, relheight=1)
+
+            def step(p):
+                if new.winfo_exists():
+                    new.place_configure(relx=direction * (1 - p))
+                    old.place_configure(relx=-direction * p)
+            tween(("engine-ws",), 300, step, lambda: old.place_forget(), ease_out_expo)
+        else:
+            if old is not None:
+                old.place_forget()
+            new.place(relx=0, rely=0, relwidth=1, relheight=1)
+        if name == "AssetLib":
+            self.root.after(10, self.draw_lib)
+        elif name == "2D":
+            self.root.after(10, self.draw)
+
+    def add_menu(self):
+        th = T()
+        m = tk.Menu(self.root, tearoff=0, bg=th["pop"], fg=th["fg"], activebackground=th["accent"], activeforeground="#ffffff", bd=0)
+        for t in ENGINE_TYPES:
+            m.add_command(label="%s   —  %s" % (t, tr(ENGINE_HINT.get(t, ""))), command=lambda t=t: self.add_node(t))
+        b = self.add_menu_b
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    # ---------- AssetLib ----------
+    def set_cat(self, c):
+        self.cat = c
+        for n, b in self.cat_btns.items():
+            b.kind = "primary" if n == c else "ghost"
+            try:
+                b.paint()
+            except Exception:
+                pass
+        self.lib.yview_moveto(0)
+        self.draw_lib()
+
+    def lib_items(self):
+        q = self.lib_q.get().strip().lower() if hasattr(self, "lib_q") else ""
+        return [it for it in LIBRARY if (self.cat == "All" or it[1] == self.cat) and (not q or q in it[0].lower() or q in it[2].lower())]
+
+    def lib_image(self, name, size):
+        key = (name, size)
+        if key not in self._lib_imgs:
+            try:
+                img = tk.PhotoImage(file=os.path.join(LIB_DIR, lib_slug(name) + ".png"))
+                k = max(1, size // max(1, img.width()))
+                self._lib_imgs[key] = img.zoom(k) if k > 1 else img
+            except tk.TclError:
+                self._lib_imgs[key] = None
+        return self._lib_imgs[key]
+
+    def draw_lib(self):
+        if self.cur_ws != "AssetLib":
+            return
+        c, th = self.lib, T()
+        c.delete("all")
+        W = max(300, c.winfo_width())
+        tw, thh, pad = 150, 150, 14
+        cols = max(1, (W - pad) // (tw + pad))
+        x0 = (W - cols * (tw + pad) + pad) // 2
+        self._lib_hit = []
+        items = self.lib_items()
+        for i, it in enumerate(items):
+            name, cat, typ, size, make, props = it
+            r, k = divmod(i, cols)
+            x, y = x0 + k * (tw + pad), pad + r * (thh + pad)
+            hv = self._lib_hover == i
+            fill = mix(th["panel"], th["accent"], .14) if hv else th["panel"]
+            c.create_rectangle(x, y - (3 if hv else 0), x + tw, y + thh - (3 if hv else 0), fill=fill,
+                               outline=th["accent"] if hv else th["border"], width=2 if hv else 1)
+            img = self.lib_image(name, 64) if make else None
+            cy = y + 58 - (3 if hv else 0)
+            if img:
+                c.create_image(x + tw / 2, cy, image=img)
+            else:
+                c.create_text(x + tw / 2, cy, text="Aa", fill=th["fg"], font=(self.fam, 26, "bold"))
+            c.create_text(x + tw / 2, y + 112 - (3 if hv else 0), text=tr(name), fill=th["fg"], font=(self.fam, fs(10), "bold"))
+            c.create_text(x + tw / 2, y + 131 - (3 if hv else 0), text="%s · %s" % (tr(cat), typ), fill=th["muted"], font=(self.fam, fs(8)))
+            self._lib_hit.append((x, y, x + tw, y + thh, it))
+        rows = (len(items) + cols - 1) // cols
+        c.configure(scrollregion=(0, 0, W, pad + rows * (thh + pad)))
+        if not items:
+            c.create_text(W / 2, 80, text=tr("Nothing matches"), fill=th["muted"], font=(self.fam, fs(11)))
+
+    def _lib_at(self, e):
+        x, y = self.lib.canvasx(e.x), self.lib.canvasy(e.y)
+        for i, (x0, y0, x1, y1, it) in enumerate(self._lib_hit):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return i, it
+        return None, None
+
+    def lib_hover(self, e):
+        i, it = self._lib_at(e)
+        if i != self._lib_hover:
+            self._lib_hover = i
+            self.lib.configure(cursor="hand2" if i is not None else "arrow")
+            self.draw_lib()
+
+    def lib_click(self, e):
+        i, it = self._lib_at(e)
+        if it is None or not self.proj:
+            return
+        name, cat, typ, (w, h), make, props = it
+        img = None
+        if make:
+            src = os.path.join(ensure_library(), lib_slug(name) + ".png")
+            dst = os.path.join(self.proj, "assets", lib_slug(name) + ".png")
+            try:
+                if not os.path.exists(dst):
+                    shutil.copy(src, dst)
+                img = "assets/" + lib_slug(name) + ".png"
+            except OSError:
+                img = None
+        self.add_node(typ, name=name, w=w, h=h, image=img, props=dict(props, pixel=True) if make else dict(props))
+        self.workspace("2D")
+        self.app.toast(tr("%s added to the scene") % tr(name), "success", 1600)
+
+    # ---------- FileSystem + Script ----------
+    def refresh_files(self):
+        self.files.delete(0, "end")
+        self._files = []
+        if not self.proj:
+            return
+        for sub in ("scripts", "assets", "scenes"):
+            d = os.path.join(self.proj, sub)
+            for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                self._files.append(os.path.join(d, fn))
+                self.files.insert("end", "  %s/%s" % (sub, fn))
+
+    def on_file_open(self, e=None):
+        s = self.files.curselection()
+        if not s:
+            return
+        p = self._files[s[0]]
+        if p.endswith(".py"):
+            self.open_script(p)
+
+    def open_script(self, path):
+        self.script_path = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                txt = f.read()
+        except OSError:
+            txt = ""
+        self.code.delete("1.0", "end")
+        self.code.insert("1.0", txt)
+        self.code.edit_reset()
+        self.script_l.configure(text=os.path.relpath(path, self.proj))
+        self.highlight()
+        self.workspace("Script")
+        self.code.focus_set()
+
+    def save_script(self):
+        if not self.script_path:
+            return
+        try:
+            with open(self.script_path, "w", encoding="utf-8") as f:
+                f.write(self.code.get("1.0", "end-1c"))
+            self.app.toast(tr("Script saved"), "success", 1200)
+        except OSError as e:
+            self.app.toast(str(e)[:80], "error")
+
+    def script_to_editor(self):
+        if self.script_path:
+            self.save_script()
+            self.close()
+            self.app.open_file(self.script_path)
+
+    def highlight(self):
+        t = self.code
+        for tag in ("kw", "str", "com", "num", "fn"):
+            t.tag_remove(tag, "1.0", "end")
+        txt = t.get("1.0", "end-1c")
+        for tag, rx in (("num", r"\b\d+(\.\d+)?\b"), ("fn", r"(?<=def )\w+"),
+                        ("kw", r"\b(def|return|if|elif|else|for|while|in|and|or|not|import|from|class|True|False|None|pass|self|game)\b"),
+                        ("str", r"(\"[^\"\n]*\"|'[^'\n]*')"), ("com", r"#[^\n]*")):
+            for m in re.finditer(rx, txt):
+                t.tag_add(tag, "1.0 + %d chars" % m.start(), "1.0 + %d chars" % m.end())
 
     def _key(self, fn, e):
         try:
@@ -7954,10 +8696,51 @@ class EngineView:
         P = dict(name=name, width=960, height=540, main_scene="main", engine=1)
         with open(os.path.join(path, "project.lgame"), "w", encoding="utf-8") as f:
             json.dump(P, f, indent=1)
+        scene = engine_template(kind)
+        self.dress(path, scene, kind)
         with open(os.path.join(path, "scenes", "main.json"), "w", encoding="utf-8") as f:
-            json.dump(engine_template(kind), f, indent=1)
+            json.dump(scene, f, indent=1)
         self.load(path)
         self.log(tr("New project: %s") % path)
+
+    def dress(self, path, scene, kind):
+        """Give a new template real pixel-art sprites from the library (falls back to coloured boxes)."""
+        try:
+            ensure_library()
+        except Exception:
+            return
+        lib = {it[0]: it for it in LIBRARY}
+        pick = {"Ground": "Grass ground", "Player": "Hero" if kind != "topdown" else "Top-down hero", "Slime": "Slime", "Bat": "Bat",
+                "Flag": "Goal flag", "Lift": "Moving platform", "Rock": "Crate"}
+
+        def use(n, item):
+            name, cat, typ, size, make, props = lib[item]
+            src = os.path.join(LIB_DIR, lib_slug(name) + ".png")
+            dst = os.path.join(path, "assets", lib_slug(name) + ".png")
+            try:
+                if not os.path.exists(dst):
+                    shutil.copy(src, dst)
+            except OSError:
+                return
+            n["image"] = "assets/" + lib_slug(name) + ".png"
+            n["props"] = dict(n.get("props", {}), **{k: v for k, v in props.items() if k in ("tile", "fly", "gravity", "bob")}, pixel=True)
+        for n in scene["nodes"]:
+            nm = n.get("name", "")
+            if nm in pick:
+                use(n, pick[nm])
+            elif nm.startswith("Ledge"):
+                use(n, "Wood platform")
+            elif nm.startswith("Coin"):
+                use(n, "Coin")
+            elif nm.startswith("Wall"):
+                use(n, "Stone wall")
+        if kind == "platformer":
+            nid = max(n["id"] for n in scene["nodes"]) + 1
+            for i, (item, x, y, w, h) in enumerate((("Cloud", 120, 60, 96, 56), ("Cloud", 700, 40, 96, 56), ("Tree", 900, 384, 72, 96),
+                                                     ("Bush", 380, 444, 56, 36), ("Torch", 1240, 432, 24, 48))):
+                n = dict(id=nid + i, type="Sprite", name="%s %d" % (item, i + 1), x=x, y=y, w=w, h=h, color="#cccccc", z=-1, props={})
+                use(n, item)
+                scene["nodes"].append(n)
 
     def load(self, path):
         try:
@@ -7972,8 +8755,10 @@ class EngineView:
         self.app.cfg["engine_project"] = path
         self.S.setdefault("nodes", [])
         self.sel, self.undo, self.redo = None, [], []
-        self.title_l.configure(text="%s  ·  %s" % (self.P.get("name", "Game"), path))
+        self.title_l.configure(text=self.P.get("name", "Game"))
         self.refresh()
+        self.refresh_files()
+        self.root.after(50, self.fit_view)
 
     def save(self, announce=False):
         if not self.proj:
@@ -8031,20 +8816,27 @@ class EngineView:
     def node(self, nid):
         return next((n for n in self.nodes() if n.get("id") == nid), None)
 
-    def add_node(self, t):
+    def add_node(self, t, name=None, w=None, h=None, image=None, props=None):
         d = ENGINE_TYPES[t]
-        cw, ch = self.cv.winfo_width(), self.cv.winfo_height()
+        cw, ch = getattr(self, "_cv_size", (self.cv.winfo_width(), self.cv.winfo_height()))
         x, y = self.to_world(cw / 2, ch / 2)
         nid = max([n.get("id", 0) for n in self.nodes()] + [0]) + 1
         names = {n.get("name") for n in self.nodes()}
-        name, i = t, 2
+        base = name or t
+        name, i = base, 2
         while name in names:
-            name, i = "%s %d" % (t, i), i + 1
+            name, i = "%s %d" % (base, i), i + 1
+        w, h = w or d["w"], h or d["h"]
         self.changed()
-        self.nodes().append(dict(id=nid, type=t, name=name, x=self.snapv(x - d["w"] / 2), y=self.snapv(y - d["h"] / 2), w=d["w"], h=d["h"],
-                                 color=d["color"], z=0, props=dict(d["props"])))
+        node = dict(id=nid, type=t, name=name, x=self.snapv(x - w / 2), y=self.snapv(y - h / 2), w=w, h=h,
+                    color=d["color"], z=-1 if t == "Sprite" else 0, props=dict(d["props"], **(props or {})))
+        if image:
+            node["image"] = image
+        self.nodes().append(node)
         self.sel = nid
         self.refresh()
+        self.refresh_files()
+        tween(("engine-pop", nid), 320, lambda p: (self._pop.__setitem__(nid, p), self.draw()), lambda: (self._pop.pop(nid, None), self.draw()), ease_out_back)
 
     def delete(self, e=None):
         if self.sel is None:
@@ -8104,6 +8896,18 @@ class EngineView:
         return round(v / self.grid) * self.grid if self.snap else round(v)
 
     # ---------------- view ----------------
+    def fit_view(self):
+        cw, ch = max(200, self.cv.winfo_width()), max(150, self.cv.winfo_height())
+        W, H = int(self.P.get("width", 960)), int(self.P.get("height", 540))
+        xs = [n["x"] for n in self.nodes()] + [0]
+        ys = [n["y"] for n in self.nodes()] + [0]
+        x1 = max([n["x"] + n["w"] for n in self.nodes()] + [W])
+        y1 = max([n["y"] + n["h"] for n in self.nodes()] + [H])
+        x0, y0 = min(xs), min(ys)
+        self.zoom = max(0.15, min(2.0, min((cw - 60) / max(1, x1 - x0), (ch - 60) / max(1, y1 - y0))))
+        self.cam = [x0 - 30 / self.zoom, y0 - 30 / self.zoom]
+        self.draw()
+
     def to_screen(self, x, y):
         return (x - self.cam[0]) * self.zoom, (y - self.cam[1]) * self.zoom
 
@@ -8150,15 +8954,32 @@ class EngineView:
                 c.create_line(0, sy, cw, sy, fill=col)
                 gy += self.grid
         c.create_rectangle(x0, y0, x1, y1, outline=th["accent"], dash=(6, 4))
+        if hasattr(self, "zoom_l"):
+            self.zoom_l.configure(text="%d%%" % round(self.zoom * 100))
         c.create_text(x0 + 4, y0 - 4, text="%dx%d %s" % (W, H, tr("screen")), anchor="sw", fill=th["muted"], font=(self.app.ui_font.cget("family"), 9))
         fam = self.app.ui_font.cget("family")
         for n in sorted(self.nodes(), key=lambda n: float(n.get("z", 0))):
             sx, sy = self.to_screen(n["x"], n["y"])
             ex, ey = sx + n["w"] * self.zoom, sy + n["h"] * self.zoom
+            pp = self._pop.get(n.get("id"))
+            if pp is not None:                                   # freshly added: grows in with a small spring
+                cx_, cy_ = (sx + ex) / 2, (sy + ey) / 2
+                k_ = max(0.05, pp)
+                sx, ex, sy, ey = cx_ - (cx_ - sx) * k_, cx_ + (ex - cx_) * k_, cy_ - (cy_ - sy) * k_, cy_ + (ey - cy_) * k_
             t = n.get("type")
             col = n.get("color", "#cccccc")
-            img = self.tk_image(n) if n.get("image") else None
-            if img:
+            tile = float(n.get("props", {}).get("tile", 0) or 0)
+            img = self.tk_image(n, tile) if n.get("image") and pp is None else None
+            if img and tile:
+                step = tile * self.zoom
+                nx, ny = int(math.ceil(n["w"] / tile)), int(math.ceil(n["h"] / tile))
+                if nx * ny <= 600:
+                    for j in range(ny):
+                        for i in range(nx):
+                            c.create_image(sx + i * step, sy + j * step, image=img, anchor="nw")
+                else:
+                    c.create_rectangle(sx, sy, ex, ey, fill=col, outline="")
+            elif img:
                 c.create_image(sx, sy, image=img, anchor="nw")
             elif t == "Coin":
                 c.create_oval(sx, sy, ex, ey, fill=col, outline="")
@@ -8177,21 +8998,26 @@ class EngineView:
                 c.create_rectangle(ex - 5, ey - 5, ex + 5, ey + 5, fill=th["accent"], outline="")
                 c.create_text(sx, sy - 6, text=n.get("name"), anchor="sw", fill=th["accent"], font=(fam, 9, "bold"))
 
-    def tk_image(self, n):
+    def tk_image(self, n, tile=0):
         path = os.path.join(self.proj or "", n["image"])
-        key = (path, int(n["w"] * self.zoom), int(n["h"] * self.zoom))
+        tw, th_ = (tile * self.zoom, tile * self.zoom) if tile else (n["w"] * self.zoom, n["h"] * self.zoom)
+        key = (path, int(tw), int(th_))
         if key in self._imgs:
             return self._imgs[key]
+        img = None
         try:
-            img = tk.PhotoImage(file=path)
-            fx, fy = img.width() / max(1, key[1]), img.height() / max(1, key[2])
-            if fx > 1 or fy > 1:
-                img = img.subsample(max(1, int(round(fx))), max(1, int(round(fy))))
-            elif fx < 1 and fy < 1:
-                img = img.zoom(max(1, int(1 / max(fx, fy))))
+            src = tk.PhotoImage(file=path)
+            r = max(tw / max(1, src.width()), th_ / max(1, src.height()))
+            best = (9.9, 1, 1)
+            for b in range(1, 9):                               # nearest a/b <= 8 for zoom(a).subsample(b)
+                a = max(1, min(8, int(round(r * b))))
+                best = min(best, (abs(a / b - r), a, b))
+            _, a, b = best
+            img = src.zoom(a) if a > 1 else src
+            img = img.subsample(b) if b > 1 else img
         except tk.TclError:
             img = None
-        if len(self._imgs) > 200:
+        if len(self._imgs) > 300:
             self._imgs.clear()
         self._imgs[key] = img
         return img
@@ -8314,6 +9140,8 @@ class EngineView:
         for k, v in list(props.items()):
             if k == "mode":
                 self.choice(fr, k, v, ("platformer", "topdown"), lambda val, k=k: props.__setitem__(k, val))
+            elif k == "kind":
+                self.choice(fr, k, v, ("gem", "life", "key"), lambda val, k=k: props.__setitem__(k, val))
             elif isinstance(v, bool):
                 self.check(fr, k, v, lambda val, k=k: props.__setitem__(k, val))
             elif isinstance(v, (int, float)):
@@ -8418,9 +9246,9 @@ class EngineView:
             self.changed()
             n["script"] = rel
             self.save()
-        self.close()
-        self.app.open_file(os.path.join(self.proj, n["script"]))
-        self.app.toast(tr("Script opened - press 'Game Engine' to go back to your scene"), "info", 5000)
+            self.refresh_files()
+            self.inspect()
+        self.open_script(os.path.join(self.proj, n["script"]))
 
     # ---------------- play ----------------
     def log(self, text, err=False):

@@ -4,11 +4,19 @@ src = open(os.path.join(os.path.dirname(__file__), "legend_code_main.py"), encod
 g = {"__name__": "lc_ci"}
 exec(compile(src, "legend_code_main.py", "exec"), g)
 ok = True
-for kind in ("platformer", "topdown", "empty", "scripted"):
+for kind in ("platformer", "topdown", "empty", "scripted", "features"):
     d = tempfile.mkdtemp()
     for sub in ("scenes", "scripts", "assets", ".legend"):
         os.makedirs(os.path.join(d, sub))
-    scene = g["engine_template"]("platformer" if kind == "scripted" else kind)
+    scene = g["engine_template"]("platformer" if kind in ("scripted", "features") else kind)
+    if kind == "features":
+        T = g["ENGINE_TYPES"]
+        def node(t, x, y, **p):
+            d = T[t]; scene["nodes"].append(dict(id=900 + len(scene["nodes"]), type=t, name=t, x=x, y=y, w=d["w"], h=d["h"], color=d["color"], props=dict(d["props"], **p)))
+        node("Pickup", 160, 440, kind="life"); node("Pickup", 200, 440, kind="key"); node("Checkpoint", 240, 424)
+        node("Bouncer", 300, 448); node("Hazard", 1000, 456); node("Door", 1400, 416); node("Enemy", 700, 300, fly=True, gravity=False)
+        open(os.path.join(d, "assets", "x.png"), "wb").write(b"")   # broken image must not crash
+        scene["nodes"][0]["image"] = "assets/x.png"; scene["nodes"][0]["props"]["tile"] = 32
     if kind == "scripted":
         pl = next(n for n in scene["nodes"] if n["type"] == "Player")
         pl["script"] = "scripts/player.py"
