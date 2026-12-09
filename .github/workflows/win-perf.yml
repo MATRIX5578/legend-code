@@ -1,0 +1,21 @@
+name: Windows speed probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/win-perf.yml", "macbuild/perf_steps.py"]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Measure
+        shell: bash
+        run: |
+          mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
+          export USERPROFILE="$(cygpath -w $PWD/h)" HOME="$PWD/h" LEGEND_SHOTS="$(cygpath -w $PWD/macbuild/perf_steps.py)" LEGEND_SHOTS_OUT="$(cygpath -w $PWD/out)"
+          python macbuild/probe_main.py > log.txt 2>&1 &
+          for i in $(seq 1 90); do [ -f out/OK ] && break; sleep 1; done
+          echo PERF; cat out/perf.json || tail -30 log.txt
