@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
-      matrix: { style: [none, idle, full] }
+      matrix: { style: [track0, track1] }
     steps:
       - uses: actions/checkout@v4
       - name: Python with Tk 9 (same as the app)
@@ -22,9 +22,9 @@ jobs:
         run: |
           mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
           ST=${{ matrix.style }}
-          HOME=$PWD/h LEGEND_MACFLUSH=${{ matrix.style }} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
+          swiftc -O macbuild/mouse.swift -o mouse_bin; ST=${{ matrix.style }}; HOME=$PWD/h MOUSE_BIN=$PWD/mouse_bin LEGEND_MACTRACK=${ST#track} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
           for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
-          cat out/error.txt 2>/dev/null || true; ls out || true; grep -i -A5 "traceback\|error" log.txt | head -40 || true
+          cat out/error.txt 2>/dev/null || true; grep -E 'menu open|hover row|clicked' log.txt || true; ls out || true; grep -i -A5 "traceback\|error" log.txt | head -40 || true
       - name: Print screenshots
         if: always()
         run: |
