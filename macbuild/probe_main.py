@@ -2911,7 +2911,7 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
 
 MAC_POPUP_STYLE = "override"         # tested on a real Mac (Tk 9): borderless, no title bar
 MAC_POPUP_FOCUS = "0"
-MAC_FLUSH = "full"
+MAC_FLUSH = "idle"
 
 
 def mac_flush(w):
@@ -2924,9 +2924,6 @@ def mac_flush(w):
             w.update_idletasks()
         elif mode == "full":
             w.update_idletasks()
-            w.tk.call("update", "idletasks")
-            w.tk.call("::tk::mac::macDisplay", w._w) if False else None
-            w.update()
     except tk.TclError:
         pass
 
@@ -3565,6 +3562,24 @@ class PopupMenu:
         show_window(w, x, y, dy=-10, ms=200)
         app.root.after(40, self._focus)
         app.popup = self
+        if IS_MAC and os.environ.get("LEGEND_MACTRACK", "1") == "1":
+            app.root.after(30, self._mac_track)
+
+    def _mac_track(self):
+        """macOS may not send mouse-move events to a borderless window that isn't the active one, so the
+        highlight would never follow the mouse: read the pointer ourselves while the menu is open."""
+        if self.closed:
+            return
+        try:
+            px, py = self.cv.winfo_pointerxy()
+            cx, cy = px - self.cv.winfo_rootx(), py - self.cv.winfo_rooty()
+            if 0 <= cx < self.W and 0 <= cy < self.cv.winfo_height():
+                i = self._row_at(cy)
+                if i is not None and self._enabled(i) and i != self.sel:
+                    self.select(i)
+            self.app.root.after(25, self._mac_track)
+        except tk.TclError:
+            pass
 
     def _focus(self):
         try:

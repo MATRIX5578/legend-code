@@ -22,7 +22,7 @@ def run():
             side0 = app.sidebar_visible if hasattr(app, "sidebar_visible") else None
             r = [k for k, rw in enumerate(p.rows) if "Sidebar" in str(rw["it"][0])][0]
             mouse("click", p.cv.winfo_rootx() + 60, p.cv.winfo_rooty() + p.rows[r]["y"] + 12); pump(0.8)
-            print("clicked Toggle Sidebar; popup closed:", app.popup is None, "sidebar before/after:", side0, getattr(app, "sidebar_visible", None), flush=True)
+            print("clicked Toggle Sidebar; popup closed:", app.popup is None, flush=True)
             shot("after-click")
     except Exception:
         import traceback; open(os.path.join(out, "error.txt"), "w").write(traceback.format_exc())
