@@ -1,0 +1,26 @@
+name: Mac menu probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["macbuild/menu_steps.py", ".github/workflows/mac-menu.yml"]
+jobs:
+  probe:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix: { style: [plain, help, override] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python with Tk 9 (same as the app)
+        run: |
+          U=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest | python3 -c "import json,sys,re;print([x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-3\.12\.\d+\+\d+-aarch64-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])][0])")
+          curl -fsSL "$U" -o py.tgz && tar -xzf py.tgz
+      - name: Open menus and take screenshots
+        run: |
+          mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
+          HOME=$PWD/h LEGEND_MACSTYLE=${{ matrix.style }} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
+          for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
+          cat out/error.txt 2>/dev/null; tail -5 log.txt; ls out
+      - uses: actions/upload-artifact@v4
+        with: { name: "menu-${{ matrix.style }}", path: "out/*.png" }
