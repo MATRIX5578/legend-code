@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 29                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 30                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -2911,6 +2911,24 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
 
 MAC_POPUP_STYLE = "override"         # tested on a real Mac (Tk 9): borderless, no title bar
 MAC_POPUP_FOCUS = "0"
+MAC_FLUSH = "full"
+
+
+def mac_flush(w):
+    """macOS (Tk 9) doesn't repaint a borderless window by itself: push each change to the screen."""
+    if not IS_MAC:
+        return
+    mode = os.environ.get("LEGEND_MACFLUSH", MAC_FLUSH)
+    try:
+        if mode == "idle":
+            w.update_idletasks()
+        elif mode == "full":
+            w.update_idletasks()
+            w.tk.call("update", "idletasks")
+            w.tk.call("::tk::mac::macDisplay", w._w) if False else None
+            w.update()
+    except tk.TclError:
+        pass
 
 
 def borderless(w):
@@ -3587,6 +3605,7 @@ class PopupMenu:
             yv = int(round(yv))
             self.cv.move("hl", 0, yv - self._hy)
             self._hy = yv
+            mac_flush(self.w)
         if self._hy is None:
             self._hy = -300
             put(ty)
@@ -7459,6 +7478,7 @@ class Game:
         self.keys = pygame.key.get_pressed()
         self.bg = color(S.get("bg", P.get("bg", "#1b1f2a")), (27, 31, 42))
         self.gravity = float(S.get("gravity", 1800))
+        self.t = 0.0                                   # game time: pauses with the game, same on every machine
         self.load_scripts()
 
     def find(self, name):
@@ -7547,6 +7567,7 @@ class Game:
                 r = n.rect
 
     def update(self, dt):
+        self.t += dt
         self.keys = pygame.key.get_pressed()
         k = self.keys
         for n in list(self.nodes):
@@ -7586,7 +7607,7 @@ class Game:
                     n.vx = -abs(n.vx) if n.x > n.start[0] else abs(n.vx)
                     n.flip = n.vx < 0
                 if n.p.get("fly", False):                  # flyers bob up and down instead of falling
-                    t_ = pygame.time.get_ticks() / 1000.0
+                    t_ = self.t
                     n.y = n.start[1] + float(n.p.get("bob", 30)) * math.sin(t_ * 2.5 + n.start[0] * 0.01)
                     n.x += n.vx * dt
                 elif n.p.get("gravity", True):
@@ -7598,7 +7619,7 @@ class Game:
             elif t == "Mover":
                 ax, ay = float(n.p.get("dx", 120)), float(n.p.get("dy", 0))
                 per = max(0.2, float(n.p.get("period", 3)))
-                ph = math.sin(pygame.time.get_ticks() / 1000.0 * 2 * math.pi / per)
+                ph = math.sin(self.t * 2 * math.pi / per)
                 n.x, n.y = n.start[0] + ax * ph, n.start[1] + ay * ph
             self.call(n, "on_update", dt)
         players = self.find_all("Player")
