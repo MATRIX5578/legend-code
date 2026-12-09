@@ -21,6 +21,7 @@ jobs:
           mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
           HOME=$PWD/h LEGEND_MACSTYLE=${{ matrix.style }} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
           for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
-          cat out/error.txt 2>/dev/null; tail -5 log.txt; ls out
+          cat out/error.txt 2>/dev/null || true; tail -5 log.txt || true; ls out || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with: { name: "menu-${{ matrix.style }}", path: "out/*.png" }
