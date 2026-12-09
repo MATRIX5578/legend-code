@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: ["macbuild/menu_steps.py", ".github/workflows/mac-menu.yml"]
+permissions:
+  contents: write
 jobs:
   probe:
     runs-on: macos-latest
@@ -22,6 +24,14 @@ jobs:
           HOME=$PWD/h LEGEND_MACSTYLE=${{ matrix.style }} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
           for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
           cat out/error.txt 2>/dev/null || true; tail -5 log.txt || true; ls out || true
-      - uses: actions/upload-artifact@v4
+      - name: Push screenshots to the ci-shots branch
         if: always()
-        with: { name: "menu-${{ matrix.style }}", path: "out/*.png" }
+        run: |
+          for f in out/*.png; do sips -Z 1000 "$f" >/dev/null 2>&1 || true; done
+          mkdir -p /tmp/s && cp out/*.png /tmp/s/ 2>/dev/null || true
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git fetch origin ci-shots 2>/dev/null && git checkout ci-shots 2>/dev/null || git checkout --orphan ci-shots
+          git rm -rq --cached . 2>/dev/null || true
+          mkdir -p menu-${{ matrix.style }} && cp /tmp/s/*.png menu-${{ matrix.style }}/ 2>/dev/null || true
+          git add menu-${{ matrix.style }} && git commit -qm "shots ${{ matrix.style }}" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase origin ci-shots 2>/dev/null; git push -q origin HEAD:ci-shots && break; sleep 3; done
