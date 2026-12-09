@@ -1,16 +1,16 @@
-## New: Legend Engine (part 1) - make 2D games inside Legend Code
-Press **Game Engine** in the top bar: a colour wipe, a loading screen, and you're in the engine.
+## Mac fixes (tested on a real Mac)
+- **Menus now show properly on Mac:** no more empty grey/white boxes with a title bar, and switching from one menu to another works.
+- Faster menu closing on Mac (no ghost left behind).
 
-- **Scene editor:** drag things around, resize from the corner, grid with snap, zoom with the wheel, right-drag to move the view, undo/redo, copy, delete.
-- **Ready-made things:** Player (platformer or top-down), Solid, Coin, Enemy (patrols, stomp it), Goal, Moving platform, Sprite, Text (`{score}` `{lives}`), Camera.
-- **Inspector:** name, position, size, layer, colour, image, and each thing's behaviour (speed, jump, lives, range...).
-- **Scripts in Python** for any thing: `on_start`, `on_update`, `on_collide`, `on_key` - opened in the code editor.
-- **Play (F5)** runs your game in its own window; the game's output and errors show under the scene. F1 in the game shows hitboxes and FPS.
-- **Templates:** Platformer, Top-down, Empty. Your game saves by itself.
-- pygame is installed for you the first time you press Play.
+## Legend Engine, Godot-style
+- New layout: **2D / Script / AssetLib** tabs at the top, **Scene** and **FileSystem** docks on the left, **Inspector** on the right, **Output** at the bottom. Tabs slide when you switch.
+- **AssetLib: 40+ ready things** drawn as pixel art, no download - grounds, walls, crates, moving platforms, spikes, lava, slimes, bats, spiders, robots, ghosts, heroes (knight, ninja, robot, top-down), coins, gems, stars, hearts, keys, springs, doors, checkpoints, flags, trees, bushes, clouds, torches and UI labels. Click one and it drops into your scene with a little pop.
+- New behaviours: spikes/lava hurt, springs launch you, hearts give a life, keys open doors, checkpoints save your respawn, bats and ghosts fly.
+- Grounds and walls tile their texture instead of stretching.
+- **Script tab:** edit a node's script right inside the engine (with colours), double-click a node to open its script.
+- New games start with real sprites (hero, slime, coins, trees, clouds) instead of coloured boxes.
 
-Tested: the engine plays its own games on Windows, Mac and Linux (the platformer is played to the win by the test).
-
-Next parts: asset library and ready UI, sprite animation, AI inside the engine, export to .exe/.app, and simple 3D.
+## Also
+- The home page animation no longer jumps left and right when you click the Legend Code logo.
 
 Already installed? It updates itself (Windows and Mac).
