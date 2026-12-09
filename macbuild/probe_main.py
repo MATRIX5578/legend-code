@@ -2910,6 +2910,7 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
 
 
 MAC_POPUP_STYLE = "plain"
+MAC_POPUP_FOCUS = "1"
 
 
 def borderless(w):
@@ -3545,6 +3546,8 @@ class PopupMenu:
 
     def _focus(self):
         try:
+            if IS_MAC and os.environ.get("LEGEND_MACFOCUS", MAC_POPUP_FOCUS) == "0":
+                return                                   # a borderless Mac window can't be the key window: keys go via the root
             if not self.closed:
                 self.w.focus_force()
         except Exception:

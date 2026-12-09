@@ -11,15 +11,20 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
-      matrix: { style: [probe] }
+      matrix: { style: [override-0, override-1, help-0] }
     steps:
       - uses: actions/checkout@v4
       - name: Python with Tk 9 (same as the app)
         run: |
           U=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest | python3 -c "import json,sys,re;print([x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-3\.12\.\d+\+\d+-aarch64-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])][0])")
           curl -fsSL "$U" -o py.tgz && tar -xzf py.tgz
-      - name: Popup probe
-        run: OUT=out python/bin/python3 macbuild/popup_probe.py || true
+      - name: Open menus and take screenshots
+        run: |
+          mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > h/.legend_ide.json
+          ST=${{ matrix.style }}
+          HOME=$PWD/h LEGEND_MACSTYLE=${ST%-*} LEGEND_MACFOCUS=${ST#*-} LEGEND_SHOTS=$PWD/macbuild/menu_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 macbuild/probe_main.py > log.txt 2>&1 &
+          for i in $(seq 1 60); do [ -f out/OK ] && break; sleep 1; done
+          cat out/error.txt 2>/dev/null || true; ls out || true
       - name: Print screenshots
         if: always()
         run: |
