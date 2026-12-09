@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 30                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 31                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -2911,6 +2911,21 @@ def tween(key, ms, step, done=None, ease=ease_out, delay=0):
 
 MAC_POPUP_STYLE = "override"         # tested on a real Mac (Tk 9): borderless, no title bar
 MAC_POPUP_FOCUS = "0"
+MAC_FLUSH = "idle"
+
+
+def mac_flush(w):
+    """macOS (Tk 9) doesn't repaint a borderless window by itself: push each change to the screen."""
+    if not IS_MAC:
+        return
+    mode = os.environ.get("LEGEND_MACFLUSH", MAC_FLUSH)
+    try:
+        if mode == "idle":
+            w.update_idletasks()
+        elif mode == "full":
+            w.update_idletasks()
+    except tk.TclError:
+        pass
 
 
 def borderless(w):
@@ -2939,12 +2954,18 @@ def show_window(w, x, y, dy=-8, ms=150):
         if a is not None and a.on and a.cfg.get("anim_level") == "expressive":
             dy, ease = dy * 2.2, ease_out_back
         if IS_MAC:
-            # macOS (Tk 9) leaves a freshly shown borderless window blank until it is forced to draw once
-            w.geometry("+%d+%d" % (x, y))
+            # macOS (Tk 9) leaves a freshly shown borderless window blank until it is forced to draw once;
+            # then it glides the last few pixels into place (moving a window is cheap there, fading it is not)
+            sy = y + (int(dy) if (a is not None and a.on) else 0)
+            w.geometry("+%d+%d" % (x, sy))
             w.deiconify()
             w.lift()
             w.update_idletasks()
             w.update()
+            if sy != y:
+                def mstep(p):
+                    w.geometry("+%d+%d" % (x, int(round(sy + (y - sy) * ease_out_quint(p)))))
+                tween(("win", str(w)), max(120, ms), mstep, lambda: w.geometry("+%d+%d" % (x, y)), ease=lambda p: p)
             return
         if a is not None and a.on:
             w.attributes("-alpha", 0.0)
@@ -3547,6 +3568,24 @@ class PopupMenu:
         show_window(w, x, y, dy=-10, ms=200)
         app.root.after(40, self._focus)
         app.popup = self
+        if IS_MAC and os.environ.get("LEGEND_MACTRACK", "1") == "1":
+            app.root.after(30, self._mac_track)
+
+    def _mac_track(self):
+        """macOS may not send mouse-move events to a borderless window that isn't the active one, so the
+        highlight would never follow the mouse: read the pointer ourselves while the menu is open."""
+        if self.closed:
+            return
+        try:
+            px, py = self.cv.winfo_pointerxy()
+            cx, cy = px - self.cv.winfo_rootx(), py - self.cv.winfo_rooty()
+            if 0 <= cx < self.W and 0 <= cy < self.cv.winfo_height():
+                i = self._row_at(cy)
+                if i is not None and self._enabled(i) and i != self.sel:
+                    self.select(i)
+            self.app.root.after(25, self._mac_track)
+        except tk.TclError:
+            pass
 
     def _focus(self):
         try:
@@ -3587,6 +3626,7 @@ class PopupMenu:
             yv = int(round(yv))
             self.cv.move("hl", 0, yv - self._hy)
             self._hy = yv
+            mac_flush(self.w)
         if self._hy is None:
             self._hy = -300
             put(ty)
