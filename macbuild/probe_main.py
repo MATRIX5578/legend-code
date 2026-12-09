@@ -3646,6 +3646,14 @@ class PopupMenu:
             except Exception:
                 pass
         a = ANIM[0]
+        if IS_MAC:                                   # Mac: fading a window is slow there and leaves a ghost behind the next menu
+            try:
+                w.withdraw()
+                self.app.root.update_idletasks()
+            except tk.TclError:
+                pass
+            kill()
+            return
         if fast or a is None or not a.on:
             kill()
             return
