@@ -96,8 +96,8 @@ def make_theme(cfg):
         dark = th["dark"]
         tint = "#9db8ff" if dark else "#ffffff"
         for k in ("panel", "side", "act", "bar"):
-            th[k] = mix(th[k], tint, .07 if dark else .45)
-        th["pop"] = mix(th["pop"], tint, .08 if dark else .5)
+            th[k] = mix(th[k], tint, .03 if dark else .25)
+        th["pop"] = mix(th["pop"], tint, .04 if dark else .3)
         th["border"] = mix(th["border"], "#ffffff", .20 if dark else .55)
         th["hover"] = mix(th["hover"], "#ffffff", .05 if dark else .0)
     return th
@@ -286,7 +286,8 @@ STR_AR.update({
     "Colour of highlights, buttons and selections.": "لون العناصر المميّزة والأزرار والتحديد.", "Colourful interface": "واجهة ملوّنة",
     "Gives each part its own colour: sidebar icons, menus and the home cards.": "يمنح كل جزء لونه: أيقونات الشريط والقوائم وبطاقات الرئيسية.",
     "Shapes": "الأشكال", "The corner style of buttons, cards and menus.": "شكل زوايا الأزرار والبطاقات والقوائم.",
-    "Sharp": "حادة", "Soft": "ناعمة", "Round": "مستديرة", "Glass": "زجاج", "Glass style": "طابع زجاجي",
+    "Sharp": "حادة", "Soft": "ناعمة", "Round": "مستديرة", "Glass": "زجاج", "Glass style": "طابع زجاجي", "Liquid Glass": "الزجاج السائل",
+    "Apple-style glass: see-through controls with a lit rim that bend the colours behind them.": "زجاج بأسلوب Apple: عناصر شفافة بحافة لامعة تثني الألوان اللي خلفها.",
     "Lighter, cooler surfaces with soft glowing edges, plus a see-through window.": "أسطح أفتح وأبرد بحواف متوهجة ناعمة، مع نافذة شفافة قليلًا.",
     "Window transparency": "شفافية النافذة", "Used together with Glass style.": "تُستخدم مع الطابع الزجاجي.",
     "None (100%)": "بدون (100%)", "Slight (95%)": "خفيفة (95%)", "Medium (90%)": "متوسطة (90%)", "Strong (85%)": "قوية (85%)",
@@ -624,6 +625,218 @@ def glass_colors(th, base, strength=1.0):
     bot = mix(base, "#000000" if dark else th["accent"], (.10 if dark else .07) * strength)
     return (top, bot), (mix(th["border"], "#ffffff", .55 if dark else .9), mix(th["border"], "#000000" if dark else th["accent"], .25))
 
+
+# ---- Liquid Glass (Apple-style material) ----------------------------------------------------------------------
+# A glass surface is one RGBA image: a see-through body (it shows whatever is drawn under it), a lens band along the
+# rim that bends the backdrop (magnifies it toward the edge), a specular rim lit from the top-left and bottom-right,
+# a soft inner glow, and a floating shadow. Only the rim band and shadow are computed per pixel; the body rows are
+# copied, so even a big card renders in a few tens of ms. Results are cached.
+_LG = {}
+
+
+class GlassWall:
+    """Soft colour field (a few large blurred light blobs) behind the welcome screen; glass refracts it.
+    Coordinates are welcome-canvas pixels; it fades into the plain background below `fade_to`."""
+
+    def __init__(self, th, width, fade_to=334):
+        self.bg = _rgb(th["bg"])
+        self.dark = th["dark"]
+        acc = th["accent"]
+        cx = width / 2.0
+        hues = [acc, _hue(acc, 200), _hue(acc, 150), _hue(acc, 250)] if self.dark else [acc, _hue(acc, 38), _hue(acc, -46), _hue(acc, 180)]
+        a = .50 if self.dark else .42
+        self.blobs = [(cx - 300, 70, 170, _rgb(hues[1]), a), (cx + 260, 110, 180, _rgb(hues[2]), a),
+                      (cx - 40, 250, 120, _rgb(hues[0]), a), (cx + 430, 270, 90, _rgb(hues[3]), a * .9),
+                      (cx - 470, 250, 100, _rgb(hues[0]), a * .8), (cx + 120, 300, 85, _rgb(hues[1]), a * .9),
+                      (cx - 230, 300, 90, _rgb(hues[2]), a * .9)]
+        self.fade_to = fade_to
+        self.key = (th["bg"], acc, int(width), fade_to)
+
+    def at(self, x, y):
+        r, g, b = self.bg
+        if y >= self.fade_to:
+            return r, g, b
+        f = 1.0 if y < self.fade_to - 50 else (self.fade_to - y) / 50.0
+        f = f * f * (3 - 2 * f)
+        ex = math.exp
+        for bx, by, s, (cr, cg, cb), a in self.blobs:
+            dx, dy = x - bx, y - by
+            w = a * f * ex(-(dx * dx + dy * dy) / (2.0 * s * s))
+            if w > .003:
+                r += (cr - r) * w
+                g += (cg - g) * w
+                b += (cb - b) * w
+        return r, g, b
+
+    def photo(self, x0, y0, w, h, step=3):
+        """The field as an image covering (x0, y0, w, h), sampled every `step` px and zoomed (it is very soft)."""
+        key = ("wall", self.key, int(x0), int(y0), int(w), int(h), step)
+        hit = _LG.get(key)
+        if hit is not None:
+            return hit
+        sw, sh = max(1, -(-int(w) // step)), max(1, -(-int(h) // step))
+        xs = [x0 + (i + .5) * step for i in range(sw)]
+        ex = math.exp
+        tabs = [([ex(-(x - bx) ** 2 / (2.0 * s * s)) for x in xs], s, by, col, a) for bx, by, s, col, a in self.blobs]
+        rows, R0, G0, B0 = [], self.bg[0], self.bg[1], self.bg[2]
+        for j in range(sh):
+            y = y0 + (j + .5) * step
+            if y >= self.fade_to:
+                rows.append(bytes((R0, G0, B0, 255)) * sw)
+                continue
+            f = 1.0 if y < self.fade_to - 50 else (self.fade_to - y) / 50.0
+            f = f * f * (3 - 2 * f)
+            live = [(xt, a * f * ex(-(y - by) ** 2 / (2.0 * s * s)), col) for xt, s, by, col, a in tabs]
+            live = [(xt, wy, col) for xt, wy, col in live if wy > .003]
+            row = bytearray()
+            for i in range(sw):
+                r, g, b = R0, G0, B0
+                for xt, wy, (cr, cg, cb) in live:
+                    q = wy * xt[i]
+                    if q > .003:
+                        r += (cr - r) * q
+                        g += (cg - g) * q
+                        b += (cb - b) * q
+                row += bytes((int(r), int(g), int(b), 255))
+            rows.append(bytes(row))
+        img = _photo(sw, sh, rows)
+        if step > 1:
+            img = img.zoom(step, step)
+        _lg_keep(key, img)
+        return img
+
+
+def _hue(c, deg):
+    import colorsys
+    r, g, b = (v / 255.0 for v in _rgb(c))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb((h + deg / 360.0) % 1.0, min(.68, max(.42, l)), min(1.0, s * 1.05 + .1))
+    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
+
+
+def _lg_keep(key, img):
+    if len(_LG) > 260:
+        _LG.clear()
+    _LG[key] = img
+
+
+def lg_photo(w, h, r, dark, tint=None, tint_a=0.0, wall=None, ox=0, oy=0, k=0.0, m=10, lift=0.0):
+    """Liquid Glass image for a w*h rounded surface; returned image is (w+2m)*(h+2m), surface at offset (m, m).
+    tint: colour the glass is stained with (tint_a 0..1). wall: GlassWall to refract (image placed at ox-m, oy-m
+    in wall coordinates); without one the body is see-through over a flat colour. k: hover glow 0..1."""
+    w, h, m = int(w), int(h), int(m)
+    r = float(min(r, w / 2.0, h / 2.0))
+    key = ("lg", w, h, round(r, 1), dark, tint, round(tint_a, 2), wall.key if wall else None,
+           int(ox), int(oy), round(k, 2), m, round(lift, 2))
+    hit = _LG.get(key)
+    if hit is not None:
+        return hit
+    W, H = w + 2 * m, h + 2 * m
+    cx, cy, hx, hy = W / 2.0, H / 2.0, w / 2.0 - r, h / 2.0 - r
+    band = max(4.0, min(14.0, min(w, h) * .24))          # width of the lens along the rim
+    lens = band * 1.8
+    sqrt = math.sqrt
+    # body: a light veil (+ stain) over what is beneath
+    tr_ = _rgb(tint) if tint else (255, 255, 255)
+    veil = (.07 + .05 * k) if dark else (.22 + .08 * k)
+    if tint:
+        veil = max(veil, tint_a)
+    sh_a = ((.40 if dark else .10) + .08 * k + .08 * lift)
+    sh_r = max(.5, m * .95)
+    sh_dy = 1.5 + 2.5 * lift + 1.0 * k
+
+    def sdf(x, y):
+        qx, qy = abs(x) - hx, abs(y) - hy
+        ax, ay = (qx if qx > 0 else 0.0), (qy if qy > 0 else 0.0)
+        return sqrt(ax * ax + ay * ay) + min(max(qx, qy), 0.0) - r, qx, qy, ax, ay
+
+    rows = []
+    for py in range(H):
+        y = py + .5 - cy
+        sheen = max(0.0, 1.0 - (py - m) / max(1.0, h * .55))            # brighter toward the top
+        va = min(1.0, veil + (.04 if dark else .06) * sheen * sheen)
+        deep = bytes((tr_[0], tr_[1], tr_[2], int(va * 255)))
+        row = bytearray()
+        inner_lo = inner_hi = None
+        if abs(y) < h / 2.0 - band:
+            inner_lo, inner_hi = int(cx - (w / 2.0 - band)) + 1, int(cx + (w / 2.0 - band)) - 1
+        px = 0
+        while px < W:
+            if inner_lo is not None and px == inner_lo and inner_hi > inner_lo:
+                row += deep * (inner_hi - inner_lo)
+                px = inner_hi
+                continue
+            x = px + .5 - cx
+            d, qx, qy, ax, ay = sdf(x, y)
+            if d > .5:                                                  # outside: shadow only
+                ds = sdf(x, y - sh_dy)[0]
+                s = 1.0 - max(0.0, ds) / sh_r
+                row += bytes((0, 0, 0, int(sh_a * s * s * 255))) if s > 0 else b"\x00\x00\x00\x00"
+                px += 1
+                continue
+            cov = min(1.0, .5 - d)
+            t = -d
+            if ax > 0 or ay > 0:
+                L = sqrt(ax * ax + ay * ay)
+                nx, ny = (ax / L if x > 0 else -ax / L), (ay / L if y > 0 else -ay / L)
+            elif qx > qy:
+                nx, ny = (1.0 if x > 0 else -1.0), 0.0
+            else:
+                nx, ny = 0.0, (1.0 if y > 0 else -1.0)
+            e = t / band
+            if e < 1.0:
+                if wall is not None:                                    # lens: magnify the backdrop toward the rim
+                    disp = lens * (1.0 - e) * (1.0 - e)
+                    br, bg_, bb = wall.at(ox - m + px + .5 - nx * disp, oy - m + py + .5 - ny * disp)
+                    a = 1.0
+                else:
+                    br = bg_ = bb = None
+                    a = 0.0
+                g = (1.0 - e) ** 2
+                lit = max(0.0, -(nx * .6 + ny * .8)) ** 2                # light from the top-left
+                back = max(0.0, nx * .6 + ny * .8) ** 2 * .6            # and its bounce bottom-right
+                spec = max(0.0, 1.0 - t / 2.2) * min(1.0, .22 + lit * 1.2 + back * 1.1)
+                glow = g * g * (.30 if dark else .38) * (.35 + .65 * lit + .5 * back)
+                shade = g * (.14 if dark else .08) * max(0.0, ny) * (1 - lit)
+                wv = min(1.0, va * (1 - g * .5) + glow + spec * (.85 if dark else 1.0))
+                if br is None:                                          # translucent: veil + rim, shade as dark alpha
+                    cr = tr_[0] * (1 - shade)
+                    cg = tr_[1] * (1 - shade)
+                    cb = tr_[2] * (1 - shade)
+                    a = min(1.0, wv + shade)
+                    if not dark and spec > .2 and t < 1.2:              # light themes: a hairline so white glass shows
+                        cr, cg, cb, a = cr * .78, cg * .78, cb * .80, max(a, .45 * spec)
+                    sat = 1.0
+                else:
+                    sat = 1.12                                          # glass deepens colour a touch
+                    l_ = (br + bg_ + bb) / 3.0
+                    br, bg_, bb = l_ + (br - l_) * sat, l_ + (bg_ - l_) * sat, l_ + (bb - l_) * sat
+                    cr = br + (tr_[0] - br) * wv
+                    cg = bg_ + (tr_[1] - bg_) * wv
+                    cb = bb + (tr_[2] - bb) * wv
+                    cr, cg, cb = cr * (1 - shade), cg * (1 - shade), cb * (1 - shade)
+                a *= cov
+                row += bytes((max(0, min(255, int(cr))), max(0, min(255, int(cg))), max(0, min(255, int(cb))), int(a * 255)))
+            else:
+                row += bytes((deep[0], deep[1], deep[2], int(deep[3] * cov)))
+            px += 1
+        rows.append(bytes(row))
+    img = _photo(W, H, rows)
+    _lg_keep(key, img)
+    return img
+
+
+def lg_rect(c, x1, y1, x2, y2, r, th, tint=None, tint_a=0.0, k=0.0, m=None, lift=0.0, tag=None, wall=None, ox=0, oy=0):
+    """Draw a Liquid Glass surface on canvas `c` (over whatever is already drawn there)."""
+    x1, y1, x2, y2 = int(round(x1)), int(round(y1)), int(round(x2)), int(round(y2))
+    if x2 - x1 < 4 or y2 - y1 < 4:
+        return
+    m = int(m if m is not None else 8)
+    img = lg_photo(x2 - x1, y2 - y1, r, th["dark"], tint, tint_a, wall, ox, oy, round(k * 4) / 4.0, m, round(lift * 4) / 4.0)
+    if not hasattr(c, "_imgs"):
+        c._imgs = []
+    c._imgs.append(img)
+    return c.create_image(x1 - m, y1 - m, image=img, anchor="nw", tags=(tag,) if tag else ())
 
 STR_AR.update({
     "Remember my work when I close": "تذكّر عملي عند الإغلاق",
@@ -996,6 +1209,10 @@ def load_config():
         cfg["ai_provider"] = "auto"
     if "explorer" in saved and "sidebar_open" not in saved:
         cfg["sidebar_open"] = bool(saved.get("explorer"))
+    if not cfg.get("liquid_glass_on"):                 # build 32: Liquid Glass is the new look; switch it on once
+        cfg["liquid_glass_on"] = True
+        cfg["glass"] = True
+        cfg["opacity"] = 100
     return sanitize_config(cfg)
 
 
@@ -3336,8 +3553,11 @@ class IconButton(tk.Canvas):
             col = mix(th[self.role], th["hover"], k)
             if self.pr > .01:
                 col = mix(col, th["accent"], .22 * self.pr)
-            g = glass_colors(th, col, .6) if th.get("glass") else None
-            aa_round_rect(self, 2, 2, s - 2, s - 2, R(9), col, grad=g[0] if g else None, rim=g[1] if g else None)
+            if th.get("glass"):
+                lg_rect(self, 3, 3, s - 3, s - 3, R(9), th, tint=th["accent"] if self.pr > .01 else None,
+                        tint_a=.35 * self.pr, k=k, m=3)
+            else:
+                aa_round_rect(self, 2, 2, s - 2, s - 2, R(9), col)
         hue = self.hue if th.get("hues") else None
         if self.mark and self.ap > .01:
             h = (s - 14) * self.ap
@@ -3437,10 +3657,13 @@ class Btn(tk.Canvas):
             fill = mix(fill, "#000000" if th["dark"] or self.kind in ("primary", "success") else th["accent"], .14 * self.pr)
         self._imgs = []
         if f0 or f1 or o0 or o1 or self.pr > .01:
-            g = glass_colors(th, fill, .7) if (th.get("glass") and (f0 or f1)) else None
             gx, gy = 1 + 1.6 * (1 - k) + 1.2 * self.pr, 1 + 1.0 * (1 - k) + 0.8 * self.pr      # grows ~4% on hover, presses in
-            aa_round_rect(self, gx, gy, w - gx, h - gy, R(9), fill, line=outline if (o0 or o1) else None,
-                          grad=g[0] if g else None, rim=g[1] if g else None)
+            if th.get("glass") and (f0 or f1 or self.kind == "outline"):
+                coloured = self.kind in ("primary", "success", "danger", "ai")
+                lg_rect(self, gx + 1, gy + 1, w - gx - 1, h - gy - 1, R(9), th, tint=fill if coloured else None,
+                        tint_a=.86 if coloured else 0.0, k=k, m=3)
+            else:
+                aa_round_rect(self, gx, gy, w - gx, h - gy, R(9), fill, line=outline if (o0 or o1) else None)
         x = self.padx
         label = visual(self.text)
         if self.icon:
@@ -3540,10 +3763,14 @@ class PopupMenu:
         cv.pack()
         self.cv, self.W = cv, W
         cv._imgs = []
-        g = glass_colors(th, th["pop"], .8) if th.get("glass") else None
-        aa_round_rect(cv, 0, 0, W, H, R(16) if rounded else 0, th["pop"], line=th["border"], grad=g[0] if g else None, rim=g[1] if g else None)
         self.hl_col = mix(th["pop"], th["accent"], .22)
-        aa_round_rect(cv, self.PADX, -300, W - self.PADX, -300 + self.ROW - 2, R(10), self.hl_col, tag="hl")
+        if th.get("glass"):
+            aa_round_rect(cv, 0, 0, W, H, R(16) if rounded else 0, th["pop"])
+            lg_rect(cv, 0, 0, W, H, R(16) if rounded else 2, th, m=0)
+            lg_rect(cv, self.PADX, -300, W - self.PADX, -300 + self.ROW - 2, R(10), th, tint=th["accent"], tint_a=.30, m=0, tag="hl")
+        else:
+            aa_round_rect(cv, 0, 0, W, H, R(16) if rounded else 0, th["pop"], line=th["border"])
+            aa_round_rect(cv, self.PADX, -300, W - self.PADX, -300 + self.ROW - 2, R(10), self.hl_col, tag="hl")
         for sy in seps:
             cv.create_line(self.PADX + 12, sy, W - self.PADX - 12, sy, fill=th["border"])
         hues = th.get("hues")
@@ -6713,9 +6940,9 @@ class CardStrip(tk.Canvas):
     they float in one after another and lift when you point at them."""
     H = 124
 
-    def __init__(self, master, app, specs, role="bg"):
+    def __init__(self, master, app, specs, role="bg", inset=0, host=None):
         super().__init__(master, height=self.H, highlightthickness=0, bd=0)
-        self.app, self.specs, self.role = app, specs, role
+        self.app, self.specs, self.role, self.inset, self.host = app, specs, role, inset, host
         n = len(specs)
         self.hv, self.pr, self.intro = [0.0] * n, [0.0] * n, [1.0] * n
         self.hot = -1
@@ -6726,9 +6953,9 @@ class CardStrip(tk.Canvas):
         self.bind("<ButtonRelease-1>", self._up)
 
     def _box(self, i):
-        n, w, gap = len(self.specs), max(self.winfo_width(), 400), 14
+        n, w, gap = len(self.specs), max(self.winfo_width() - 2 * self.inset, 400), 14
         cw = (w - gap * (n - 1)) / n
-        return i * (cw + gap), cw
+        return self.inset + i * (cw + gap), cw
 
     def _at(self, x, y):
         for i in range(len(self.specs)):
@@ -6777,6 +7004,12 @@ class CardStrip(tk.Canvas):
         self._imgs = []
         self.configure(bg=th[self.role])
         f_b, f_s = self.app.ui_bold, self.app.ui_font
+        wall = self.host.glass_wall() if (th.get("glass") and self.host) else None
+        if wall:                                                     # the welcome colour field continues behind the cards
+            ox, oy = self.host.strip_origin()
+            self.create_image(0, 0, image=wall.photo(ox, oy, max(self.winfo_width(), 1), self.H, 2), anchor="nw")
+            self._imgs.append(wall.photo(ox, oy, max(self.winfo_width(), 1), self.H, 2))
+        warm = []
         for i, (icon, title, hint, fn, hue) in enumerate(self.specs):
             x0, cw = self._box(i)
             a = max(0.0, min(1.0, self.intro[i]))
@@ -6789,13 +7022,27 @@ class CardStrip(tk.Canvas):
             y1 = y0 + self.H - 20
             fz = lambda c: mix(th["bg"], c, a)
             fill = fz(mix(th["panel"], th["panel2"], hv * .6))
-            g = glass_colors(th, fill, 1.0) if th.get("glass") else None
-            aa_round_rect(self, x0, y0, x0 + cw, y1, R(16), fill, line=fz(mix(th["border"], col, hv)), grad=g[0] if g else None,
-                          rim=((fz(g[1][0]), fz(g[1][1])) if g else None))
-            aa_round_rect(self, x0 + 16, y0 + 16, x0 + 58, y0 + 58, R(12), fz(mix(fill, col, .18 + .1 * hv)))
+            if wall:                                                 # Liquid Glass card: refracts the field, lifts on hover
+                fz = lambda c: c
+                lg_rect(self, x0, y0, x0 + cw, y1, R(16), th, k=hv, lift=hv, m=10, wall=wall, ox=ox + int(x0), oy=oy + 8)
+                warm.append((int(round(x0 + cw)) - int(round(x0)), int(round(y1)) - int(round(y0)), ox + int(x0), oy + 8))
+                lg_rect(self, x0 + 16, y0 + 16, x0 + 58, y0 + 58, R(12), th, tint=col, tint_a=.30 + .12 * hv, m=0)
+            else:
+                aa_round_rect(self, x0, y0, x0 + cw, y1, R(16), fill, line=fz(mix(th["border"], col, hv)))
+                aa_round_rect(self, x0 + 16, y0 + 16, x0 + 58, y0 + 58, R(12), fz(mix(fill, col, .18 + .1 * hv)))
             draw_icon(self, icon, x0 + 37, y0 + 37, 9, fz(col), 1.7)
             self.create_text(x0 + 16, y0 + 74, text=visual(tr(title)), anchor="w", fill=fz(th["fg"]), font=f_b)
             self.create_text(x0 + 16, y0 + 94, text=visual(K(tr(hint))), anchor="w", fill=fz(th["muted"]), font=f_s)
+        if warm and getattr(self, "_warm_key", None) != (wall.key, tuple(warm)):
+            self._warm_key = (wall.key, tuple(warm))             # render the hover states ahead, one per idle moment
+            jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.25, .5, .75, 1.0)]
+
+            def step(dark=th["dark"]):
+                if jobs and self._warm_key[0] == wall.key:
+                    w_, h_, ox_, oy_, q = jobs.pop(0)
+                    lg_photo(w_, h_, R(16), dark, None, 0.0, wall, ox_, oy_, q, 10, q)
+                    self.after(15, step)
+            self.after(300, step)
 
     retheme = paint
 
@@ -6835,7 +7082,48 @@ class WelcomePage(tk.Frame):
         except tk.TclError:
             pass
 
+    def glass_wall(self):
+        """The Liquid Glass colour field for the current theme and width (None when glass is off)."""
+        th = T()
+        if not th.get("glass"):
+            return None
+        w = max(self.canvas.winfo_width(), 1)
+        key = (th["bg"], th["accent"], w)
+        if getattr(self, "_wall", None) is None or self._wall_key != key:
+            self._wall, self._wall_key = GlassWall(th, w, fade_to=210 + CardStrip.H), key
+        return self._wall
+
+    def strip_origin(self):
+        w = max(self.canvas.winfo_width(), 1)
+        return int(w / 2 - self.W / 2), 210
+
+    def _paint_wall(self):
+        c = self.canvas
+        c.delete("wall")
+        wall = self.glass_wall()
+        if wall is None:
+            return
+        w = max(c.winfo_width(), 1)
+        img = wall.photo(0, 0, w, 210 + CardStrip.H, 2)
+        c._wall_img = img
+        c.create_image(0, 0, image=img, anchor="nw", tags=("wall",))
+        c.tag_lower("wall")
+        try:
+            self.cards.paint()
+        except (AttributeError, tk.TclError):
+            pass
+
     def _layout(self, e=None):
+        if T().get("glass"):
+            w0 = max(self.canvas.winfo_width(), 1)
+            if getattr(self, "_wall_w", None) != w0:
+                self._wall_w = w0
+                if getattr(self, "_wall_job", None):
+                    self.after_cancel(self._wall_job)
+                self._wall_job = self.after(90, self._paint_wall)
+        else:
+            self.canvas.delete("wall")
+            self._wall_w = None
         if getattr(self, "_intro_on", False):          # the entrance animation owns the position until it ends
             return
         w = max(self.canvas.winfo_width(), 1)
@@ -6854,7 +7142,7 @@ class WelcomePage(tk.Frame):
             self._hf = (fam, tkfont.Font(family=fam, size=fs(30), weight="bold"), tkfont.Font(family=fam, size=fs(30)), tkfont.Font(family=fam, size=fs(13)))
         _, fb, fr, ft = self._hf
         fz = lambda col: mix(th["bg"], col, a)
-        draw_logo(c, cx, 78, 31 + 3 * a, glow=True, fade=a)
+        draw_logo(c, cx, 78, 31 + 3 * a, glow=not th.get("glass"), fade=a)
         w1, w2, gap = fb.measure("Legend"), fr.measure("Code"), 10
         x0 = cx - (w1 + gap + w2) / 2
         c.create_text(x0, 146, text="Legend", anchor="w", fill=fz(th["fg"]), font=fb)
@@ -6863,6 +7151,7 @@ class WelcomePage(tk.Frame):
         for i in set(c.find_all()) - before:
             c.addtag_withtag("hero", i)
         c.tag_lower("hero")
+        c.tag_lower("wall")
 
     def play_intro(self):
         """Entrance: the hero fades in while the content glides up (instant when animations are off)."""
@@ -6891,6 +7180,7 @@ class WelcomePage(tk.Frame):
         self.canvas.configure(bg=th["bg"])
         self.inner.configure(bg=th["bg"])
         self.rebuild()
+        self._wall_w = None
         self._layout()
 
     def rebuild(self):
@@ -6902,8 +7192,8 @@ class WelcomePage(tk.Frame):
             ("newfile", "New Python File", "Ctrl+N", lambda: app.new_file("python"), HUES["files"]),
             ("newfile", "New C++ File", "Start a C++ program", lambda: app.new_file("cpp", starter=True), HUES["search"]),
             ("open", "Open File", "Ctrl+O", app.open_file, HUES["run"]),
-            ("openfolder", "Open Folder", "Ctrl+Shift+O", app.open_folder, HUES["ai"])], "bg")
-        self.cards.pack(fill="x", padx=26)
+            ("openfolder", "Open Folder", "Ctrl+Shift+O", app.open_folder, HUES["ai"])], "bg", inset=26, host=self)
+        self.cards.pack(fill="x")
         cols = tk.Frame(self.inner, bg=th["bg"])
         cols.pack(fill="x", padx=26, pady=(28, 0))
         cols.grid_columnconfigure(0, weight=1, uniform="r")
@@ -12576,7 +12866,7 @@ class SettingsWindow:
         r = self._row("Shapes", "The corner style of buttons, cards and menus.")
         ShapePicker(r, app.cfg.get("shape", "soft"), lambda v: self.changed("shape", v, self._look)).pack(anchor="w")
         self.section("Glass")
-        self.switch("Glass style", "glass", "Lighter, cooler surfaces with soft glowing edges, plus a see-through window.", apply=self._look)
+        self.switch("Liquid Glass", "glass", "Apple-style glass: see-through controls with a lit rim that bend the colours behind them.", apply=self._look)
         self.select("Window transparency", "opacity", [("None (100%)", 100), ("Slight (95%)", 95), ("Medium (90%)", 90), ("Strong (85%)", 85), ("Very strong (80%)", 80)],
                     "Used together with Glass style.", apply=lambda: app.root.attributes("-alpha", app.window_alpha()), width=20)
         self.section("Layout")

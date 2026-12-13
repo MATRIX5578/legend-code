@@ -1,5 +1,8 @@
-## Mac fixes (tested on a real Mac with a real mouse)
-- **Menus now highlight the item under the mouse.** macOS doesn't send mouse-move events to a menu window that isn't the active window, so Legend Code now follows the pointer itself while a menu is open.
-- Menus glide into place when they open (smooth, and cheap on Mac).
+## Legend Code 3.0.32 — Liquid Glass
 
-Already installed? It updates itself (Windows and Mac).
+- New Liquid Glass look (Apple style): see-through buttons, menus and start cards with a lit rim, a lens edge that bends the colours behind it, and a soft floating shadow.
+- The home screen gets a soft colour field behind it so the glass has something to refract; it follows your theme and accent.
+- Turned on automatically once; Settings > Appearance > Liquid Glass to switch it off. Lite mode still turns it off.
+- Windows and Mac.
+
+By حسان / MATRIX
