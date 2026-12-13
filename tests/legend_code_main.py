@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 33                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 34                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -3660,8 +3660,8 @@ class Btn(tk.Canvas):
             gx, gy = 1 + 1.6 * (1 - k) + 1.2 * self.pr, 1 + 1.0 * (1 - k) + 0.8 * self.pr      # grows ~4% on hover, presses in
             if th.get("glass") and (f0 or f1 or self.kind == "outline"):
                 coloured = self.kind in ("primary", "success", "danger", "ai")
-                lg_rect(self, gx + 1, gy + 1, w - gx - 1, h - gy - 1, R(9), th, tint=fill if coloured else None,
-                        tint_a=.86 if coloured else 0.0, k=k, m=3)
+                lg_rect(self, gx + 1, gy + 1, w - gx - 1, h - gy - 1, R(9), th, tint=fill,
+                        tint_a=.86 if coloured else .5, k=k, m=3)
             else:
                 aa_round_rect(self, gx, gy, w - gx, h - gy, R(9), fill, line=outline if (o0 or o1) else None)
         x = self.padx
@@ -10916,9 +10916,18 @@ class App:
         if show != self.sidebar_visible():
             if not show:
                 self._save_layout()
-            self.set_pane("sidebar", self.main, self.sidebar, show, int(self.cfg.get("sidebar_w", 260)), 190, "width", before=self.center)
+            k = self.ui_k()
+            self.set_pane("sidebar", self.main, self.sidebar, show, max(int(self.cfg.get("sidebar_w", 260)), int(285 * k)),
+                          int(240 * k), "width", before=self.center)
         self.cfg["sidebar_open"] = show
         self._paint_activity()
+
+    def ui_k(self):
+        """Display scale (1.0 at 96 dpi, 1.25 at 125 %...): panel widths are pixels, text grows with the scale."""
+        try:
+            return max(1.0, min(3.0, self.root.winfo_fpixels("1i") / 96.0))
+        except tk.TclError:
+            return 1.0
 
     def toggle_sidebar(self):
         self.show_sidebar(not self.sidebar_visible())
@@ -10942,7 +10951,8 @@ class App:
         if show != self.ai_visible():
             if not show:
                 self._save_layout()
-            self.set_pane("ai", self.main, self.ai_panel, show, int(self.cfg.get("ai_w", 410)), 320, "width")
+            k = self.ui_k()
+            self.set_pane("ai", self.main, self.ai_panel, show, max(int(self.cfg.get("ai_w", 410)), int(380 * k)), int(330 * k), "width")
             if show:
                 self.ai.refresh_probe(force=True)
         if show:

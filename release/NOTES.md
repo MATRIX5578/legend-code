@@ -1,8 +1,7 @@
-## Legend Code 3.0.33 — Liquid Glass
+## Legend Code 3.0.34
 
-- New Liquid Glass look (Apple style): see-through buttons, menus and start cards with a lit rim, a lens edge that bends the colours behind it, and a soft floating shadow.
-- The home screen gets a soft colour field behind it so the glass has something to refract; it follows your theme and accent.
-- Turned on automatically once; Settings > Appearance > Liquid Glass to switch it off. Lite mode still turns it off.
+- Side panels (Explorer, Search, Run & Build) and the Assistant no longer cut off their content on screens with display scaling (125%, 150%...): they now open at least as wide as their content needs.
+- Liquid Glass buttons in the Assistant and side panels are easier to see.
 - Windows and Mac.
 
 By حسان / MATRIX
