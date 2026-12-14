@@ -42,4 +42,15 @@ print("pushed", A.push({"cfg": {"theme": "Midnight"}, "academy": {}}))
 os.remove(os.path.join(g["CLOUD_DIR"], "hello.py")); A.s["sent"] = {}
 got = A.pull(); print("pulled", got["files"], got["data"]); assert got["files"] == 1 and got["data"]["cfg"]["theme"] == "Midnight"
 A.leave_room(rid, True); assert B.rooms() == []
+for fn in ("admin_users", "admin_stats"):
+    try:
+        A._http("POST", "/rest/v1/rpc/" + fn, {}); print("NON-ADMIN CALLED", fn, "(bad)"); sys.exit(1)
+    except g["CloudError"] as e:
+        print("non-admin", fn, "blocked:", str(e)[:40])
+assert A._http("POST", "/rest/v1/rpc/is_admin", {}) is False
+try:
+    A._http("POST", "/rest/v1/announcements", {"body": "x", "created_by": A.uid}); print("NON-ADMIN ANNOUNCED (bad)"); sys.exit(1)
+except g["CloudError"] as e:
+    print("non-admin announcement blocked")
+print("announcements readable:", isinstance(A._http("GET", "/rest/v1/announcements?select=id&limit=1"), list))
 print("CLOUD CI PASSED")

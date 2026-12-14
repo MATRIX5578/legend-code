@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 37                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 38                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -7386,7 +7386,7 @@ ACADEMY_TOPICS = {
             "Structs", "Maps", "Prime numbers", "Classes", "Binary search"],
 }
 STR_AR.update({
-    "Account & friends": "الحساب والأصدقاء", "Code rooms": "غرف الكود", "What's New": "وش الجديد",
+    "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "Code rooms": "غرف الكود", "What's New": "وش الجديد",
     "Variables and printing": "المتغيرات والطباعة", "Conditions and loops": "الشروط والحلقات", "Functions and lists": "الدوال والقوائم",
     "Dictionaries and while": "القواميس و while", "Thinking in functions": "التفكير بالدوال", "Classes": "الكلاسات",
     "Comprehensions": "الكتابة المختصرة للقوائم", "Recursion and memory": "الاستدعاء الذاتي والذاكرة", "Files and errors": "الملفات والأخطاء",
@@ -10649,10 +10649,11 @@ class AppCloudMixin:
     def _start_sequence(self, after_gate):
         def gate():
             if Cloud.enabled() and not self.cloud.signed_in() and self.cfg.get("account_choice") != "guest":
-                self._login_overlay(lambda: (after_gate(), self.root.after(2600, self._whats_new)))
+                self._login_overlay(lambda: (after_gate(), self.root.after(2600, self._whats_new), self.root.after(6000, self._check_announcement)))
             else:
                 after_gate()
                 self.root.after(2600, self._whats_new)
+                self.root.after(6000, self._check_announcement)
                 if self.cloud.signed_in():
                     self.root.after(4000, self._cloud_bg_pull)
         self._boot_anim(gate)
@@ -10903,6 +10904,7 @@ class AppCloudMixin:
         self.cloud_push_soon(2000)
 
     def _cloud_start(self):
+        self._check_admin()
         if getattr(self, "_cloud_loop", False):
             return
         self._cloud_loop = True
@@ -10957,6 +10959,247 @@ class AppCloudMixin:
                                "info", 7000, action=(_A("Open", "افتح"), lambda: self.open_account("rooms")))
             self.root.after(30000, self._cloud_invites)
         self.cloud.call(work, ok, lambda m: self.root.after(60000, self._cloud_invites))
+
+    # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
+    ADMIN_HASH = "b88ed856d0868eeef70e24155b2d66291e9163a691c2648828d0b2afc9bb4d0f"
+
+    def _check_admin(self):
+        if not self.cloud.signed_in():
+            return
+
+        def ok(v):
+            self.cloud.s["admin"] = bool(v)
+            self.cloud._save()
+        self.cloud.call(lambda: self.cloud._http("POST", "/rest/v1/rpc/is_admin", {}), ok, lambda m: None)
+
+    def open_admin(self):
+        if not (self.cloud.signed_in() and self.cloud.s.get("admin")):
+            return
+        if getattr(self, "_admin_ok", False):
+            return self._admin_window()
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("Admin", "المدير"))
+        w.configure(bg=th["bg"], padx=26, pady=22)
+        w.resizable(False, False)
+        tk.Label(w, text=visual(_A("Admin password", "كلمة مرور المدير")), font=(fam, fs(13), "bold"), bg=th["bg"], fg=th["fg"]).pack()
+        e = self._entry(w, th["bg"], "•")
+        e.pack(fill="x", ipady=6, pady=(10, 6))
+        msg = tk.Label(w, font=(fam, fs(10)), bg=th["bg"], fg=th.get("red", "#ff6b7f"))
+        msg.pack()
+
+        def go(ev=None):
+            if hashlib.sha256(("legend-admin:" + e.get()).encode("utf-8")).hexdigest() == self.ADMIN_HASH:
+                self._admin_ok = True
+                self.root.after(10, lambda: (w.destroy(), self._admin_window()))
+            else:
+                msg.configure(text=visual(_A("Wrong password", "كلمة المرور غلط")))
+                e.delete(0, "end")
+        e.bind("<Return>", go)
+        Btn(w, _A("Open", "افتح"), go, kind="primary", role="bg", height=32, padx=18).pack(pady=(8, 0))
+        w.after(150, e.focus_set)
+
+    def _admin_window(self):
+        old = getattr(self, "_admin_w", None)
+        try:
+            if old and old.winfo_exists():
+                old.destroy()
+        except tk.TclError:
+            pass
+        th = self.theme
+        bg = th["bg"]
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        C = self.cloud
+        w = tk.Toplevel(self.root)
+        self._admin_w = w
+        bring_front(w, self.root)
+        w.title(_A("Admin panel", "لوحة المدير"))
+        w.configure(bg=bg)
+        w.geometry("720x680")
+        outer = tk.Frame(w, bg=bg, padx=22, pady=18)
+        outer.pack(fill="both", expand=True)
+        tk.Label(outer, text=visual(_A("Admin panel", "لوحة المدير")) + "  ·  @" + C.username, font=(fam, fs(17), "bold"),
+                 bg=bg, fg=th["accent"], anchor="e" if ar else "w").pack(fill="x")
+        tabs = tk.Frame(outer, bg=bg)
+        tabs.pack(fill="x", pady=(10, 8))
+        body = tk.Frame(outer, bg=bg)
+        body.pack(fill="both", expand=True)
+        tb = {}
+
+        def clear():
+            for c in body.winfo_children():
+                c.destroy()
+
+        def note(m):
+            clear()
+            tk.Label(body, text=visual(m), font=(fam, fs(11)), bg=bg, fg=th.get("muted", th["fg"]), wraplength=620).pack(pady=20)
+
+        def scroller():
+            clear()
+            sf = ScrollFrame(body, bg) if "ScrollFrame" in globals() else None
+            if sf is None:
+                f = tk.Frame(body, bg=bg)
+                f.pack(fill="both", expand=True)
+                return f
+            sf.pack(fill="both", expand=True)
+            return sf.inner
+
+        def fail(m):
+            note(m)
+
+        def overview():
+            def ok(s):
+                clear()
+                grid = tk.Frame(body, bg=bg)
+                grid.pack(fill="x")
+                items = ((_A("Users", "المستخدمين"), s.get("users")), (_A("New this week", "جدد هالأسبوع"), s.get("new_7d")),
+                         (_A("Active this week", "نشطين هالأسبوع"), s.get("active_7d")), (_A("Rooms", "الغرف"), s.get("rooms")),
+                         (_A("Friendships", "الصداقات"), s.get("friendships")), (_A("Synced files", "الملفات المتزامنة"), s.get("files")))
+                for i, (label, val) in enumerate(items):
+                    card = tk.Frame(grid, bg=th.get("panel", bg), padx=16, pady=12)
+                    card.grid(row=i // 3, column=i % 3, sticky="nsew", padx=5, pady=5)
+                    grid.columnconfigure(i % 3, weight=1)
+                    tk.Label(card, text=str(val), font=(fam, fs(22), "bold"), bg=th.get("panel", bg), fg=th["fg"]).pack(anchor="w")
+                    tk.Label(card, text=visual(label), font=(fam, fs(10)), bg=th.get("panel", bg), fg=th.get("muted", th["fg"])).pack(anchor="w")
+            note(_A("Loading…", "يحمّل…"))
+            C.call(lambda: C._http("POST", "/rest/v1/rpc/admin_stats", {}), ok, fail)
+
+        def users():
+            def ok(rows):
+                f = scroller()
+                tk.Label(f, text=visual(_A("%d users", "%d مستخدم") % len(rows)), font=(fam, fs(10)), bg=bg,
+                         fg=th.get("muted", th["fg"])).pack(anchor="e" if ar else "w")
+                for u in rows:
+                    sub = "%s  ·  %s %s" % (u.get("email") or "", _A("joined", "سجّل"), (u.get("created_at") or "")[:10])
+                    r = self._acct_row(f, "@%s" % (u.get("username") or "?"), sub)
+                    if u["id"] == C.uid:
+                        continue
+
+                    def kill(u=u):
+                        if not messagebox.askyesno(_A("Delete user", "حذف مستخدم"),
+                                                   _A("Delete @%s and everything they own? This can't be undone.",
+                                                      "تحذف @%s وكل شي له؟ ما ينرجع.") % (u.get("username") or u.get("email")), parent=w):
+                            return
+                        C.call(lambda: C._http("POST", "/rest/v1/rpc/admin_delete_user", {"target": u["id"]}),
+                               lambda r: (self.toast(_A("Deleted", "انحذف"), "success"), users()), lambda m: self.toast(m, "error"))
+                    self._acct_btn(r, _A("Delete", "حذف"), kill)
+            note(_A("Loading…", "يحمّل…"))
+            C.call(lambda: C._http("POST", "/rest/v1/rpc/admin_users", {}), ok, fail)
+
+        def rooms():
+            def work():
+                rs = C._http("GET", "/rest/v1/rooms?select=id,name,owner,created_at&order=created_at.desc") or []
+                ids = {r["owner"] for r in rs}
+                names = {}
+                if ids:
+                    for p in C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(ids)) or []:
+                        names[p["id"]] = p["username"]
+                return rs, names
+
+            def ok(res):
+                rs, names = res
+                f = scroller()
+                if not rs:
+                    note(_A("No rooms yet", "ما فيه غرف للحين"))
+                    return
+                for room in rs:
+                    r = self._acct_row(f, room["name"], "@%s  ·  %s" % (names.get(room["owner"], "?"), (room.get("created_at") or "")[:10]))
+                    self._acct_btn(r, _A("Open", "افتح"), lambda rm=room: self.open_room({"id": rm["id"], "name": rm["name"]}), "primary")
+
+                    def drop(rm=room):
+                        if messagebox.askyesno(_A("Delete room", "حذف غرفة"), _A("Delete the room \"%s\"?", "تحذف غرفة \"%s\"؟") % rm["name"], parent=w):
+                            C.call(lambda: C._http("DELETE", "/rest/v1/rooms?id=eq.%s" % rm["id"]), lambda x: rooms(), lambda m: self.toast(m, "error"))
+                    self._acct_btn(r, _A("Delete", "حذف"), drop)
+            note(_A("Loading…", "يحمّل…"))
+            C.call(work, ok, fail)
+
+        def announce():
+            clear()
+            tk.Label(body, text=visual(_A("Message to everyone - it pops up in every user's app.", "رسالة للكل - تطلع في تطبيق كل المستخدمين.")),
+                     font=(fam, fs(11)), bg=bg, fg=th["fg"], anchor="e" if ar else "w").pack(fill="x")
+            t = tk.Text(body, height=5, font=(fam, fs(12)), bg=mix(bg, th["fg"], .06), fg=th["fg"], relief="flat", wrap="word",
+                        insertbackground=th["accent"], highlightthickness=1, highlightbackground=th.get("border", th["fg"]), padx=10, pady=8)
+            t.pack(fill="x", pady=8)
+            lst = tk.Frame(body, bg=bg)
+
+            def load():
+                C.call(lambda: C._http("GET", "/rest/v1/announcements?select=id,body,created_at&order=id.desc&limit=20") or [], show, fail)
+
+            def show(rows):
+                for c in lst.winfo_children():
+                    c.destroy()
+                for a in rows:
+                    r = self._acct_row(lst, a["body"][:70] + ("…" if len(a["body"]) > 70 else ""), (a.get("created_at") or "")[:16].replace("T", " "))
+                    self._acct_btn(r, _A("Delete", "حذف"), lambda i=a["id"]: C.call(lambda: C._http("DELETE", "/rest/v1/announcements?id=eq.%s" % i),
+                                                                                   lambda x: load(), lambda m: self.toast(m, "error")))
+
+            def send():
+                body_ = t.get("1.0", "end").strip()
+                if not body_:
+                    return
+                C.call(lambda: C._http("POST", "/rest/v1/announcements", {"body": body_[:1000], "created_by": C.uid}),
+                       lambda r: (t.delete("1.0", "end"), self.toast(_A("Sent to everyone", "انرسلت للكل"), "success"), load()),
+                       lambda m: self.toast(m, "error"))
+            Btn(body, _A("Send to everyone", "أرسل للكل"), send, kind="primary", role="bg", height=34, padx=16).pack(anchor="w" if ar else "e")
+            lst.pack(fill="both", expand=True, pady=(12, 0))
+            load()
+
+        pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users),
+                 ("rooms", _A("All rooms", "كل الغرف"), rooms), ("announce", _A("Announcement", "إعلان"), announce))
+
+        def show(k):
+            for kk, b in tb.items():
+                b.kind = "primary" if kk == k else "outline"
+                try:
+                    b.retheme()
+                except Exception:
+                    b.paint()
+            dict((p[0], p[2]) for p in pages)[k]()
+        for k, label, fn in pages:
+            tb[k] = Btn(tabs, label, lambda k=k: show(k), kind="outline", role="bg", height=32, padx=14)
+            tb[k].pack(side="right" if ar else "left", padx=(0, 6))
+        show("overview")
+
+    # ---- announcements for everyone (works for guests too) ----
+    def _check_announcement(self):
+        if not Cloud.enabled():
+            return
+        C = self.cloud
+
+        def work():
+            if C.signed_in():
+                return C._http("GET", "/rest/v1/announcements?select=id,body,created_at&order=id.desc&limit=1") or []
+            req = urllib.request.Request(SUPA_URL + "/rest/v1/announcements?select=id,body,created_at&order=id.desc&limit=1",
+                                         headers={"apikey": SUPA_KEY, "Authorization": "Bearer " + SUPA_KEY, "User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.loads(r.read() or b"[]")
+
+        def ok(rows):
+            if rows and int(rows[0]["id"]) > int(self.cfg.get("ann_seen", 0) or 0):
+                a = rows[0]
+                self.cfg["ann_seen"] = int(a["id"])
+                save_config(self.cfg)
+                self._show_announcement(a["body"])
+            self.root.after(10 * 60 * 1000, self._check_announcement)
+        C.call(work, ok, lambda m: self.root.after(15 * 60 * 1000, self._check_announcement))
+
+    def _show_announcement(self, text):
+        th = self.theme
+        ar = _LANG[0] == "ar"
+        fam = self.ui_font.cget("family")
+        panel = th.get("pop", th.get("panel", th["bg"]))
+        shade = tk.Frame(self.root, bg=mix(th["bg"], "#000000", .35))
+        shade.place(x=0, y=0, relwidth=1, relheight=1)
+        card = tk.Frame(shade, bg=panel, highlightthickness=1, highlightbackground=th.get("border", th["fg"]), padx=28, pady=22)
+        card.place(relx=.5, rely=.45, anchor="center", width=520)
+        tk.Label(card, text=visual(_A("Message from Legend Code", "رسالة من Legend Code")), font=(fam, fs(11), "bold"), bg=panel,
+                 fg=th["accent"], anchor="e" if ar else "w").pack(fill="x")
+        tk.Label(card, text=visual(text), font=(fam, fs(13)), bg=panel, fg=th["fg"], wraplength=460, justify="right" if ar else "left",
+                 anchor="e" if ar else "w").pack(fill="x", pady=(8, 16))
+        Btn(card, _A("OK", "تمام"), shade.destroy, kind="primary", role="pop", height=32, padx=20).pack(side="left" if ar else "right")
 
     # ---- Account window ----
     def open_account(self, tab="friends"):
@@ -12145,6 +12388,7 @@ class App(AppCloudMixin):
                     ("Open Recent…", "", self._recent_menu), None,
                     ("Save", "Ctrl+S", self.save), ("Save As…", "Ctrl+Shift+S", self.save_as), ("Save All", "", self.save_all), None,
                     ("Account & friends", "", lambda: self.open_account("friends")), ("Code rooms", "", lambda: self.open_account("rooms")),
+                    *([("Admin panel", "", self.open_admin)] if self.cloud.s.get("admin") and self.cloud.signed_in() else []),
                     None,
                     ("Close Tab", "Ctrl+W", self.close_current), ("Exit", "", self.on_quit)]
         if name == "Edit":
