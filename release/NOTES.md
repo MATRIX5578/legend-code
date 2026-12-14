@@ -1,10 +1,7 @@
-## Legend Code 3.0.36 — التحديث المحسن (The Enhanced Update)
+## Legend Code 3.0.37
 
-- Accounts: sign in and your settings, academy progress and the files in your "Legend Cloud" folder follow you to any device. Or continue as a guest.
-- Friends and code rooms: add a friend by username, invite them to a room and edit the same code together, live.
-- New Academy: cleaner look, an explanation for every line you type and every mistake, round steps, live accuracy/speed.
-- Short start-up animation (Windows and Mac) and a What's New screen.
-- Go to Symbol (Ctrl+Shift+R) and the Help menu fix from 3.0.35 are included.
-- Fixes: side panels close properly again; the Academy no longer freezes.
+- Your work now really moves with your account: every open tab (saved or not) and your recent files upload when you sign in and whenever you save. On another device they arrive in the "Legend Cloud/Work" folder and open as tabs.
+- Account & friends and the Academy open in front instead of flashing and disappearing behind the main window.
+- Windows and Mac.
 
 Tested by Rayan X · By حسان / MATRIX
