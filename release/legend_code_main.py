@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 36                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 37                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -862,6 +862,9 @@ STR_AR.update({"Python is needed to run Python files. Install it from python.org
 
 
 STR_AR.update({"Type a command…": "اكتب أمرًا…"})
+STR_AR.update({"Quick Open…": "فتح سريع…", "Quick Open": "فتح سريع", "Type a file name…": "اكتب اسم الملف…",
+               "No matching files": "ما فيه ملفات مطابقة", "↑ ↓ to choose · Enter to open · Esc to close": "↑ ↓ للاختيار · Enter للفتح · Esc للإغلاق",
+               "Open a folder first, then Ctrl+P finds any file in it": "افتح مجلد أول، وبعدها Ctrl+P يلقى لك أي ملف فيه"})
 STR_AR.update({"Go to Symbol…": "الانتقال إلى دالة أو كلاس…", "Go to Symbol": "الانتقال إلى دالة أو كلاس",
                "Type a function or class name…": "اكتب اسم دالة أو كلاس…", "No matching symbols": "ما فيه نتائج مطابقة",
                "No functions or classes in this file": "ما فيه دوال أو كلاسات في هذا الملف",
@@ -906,11 +909,13 @@ STR_AR.update({"What's New": "وش الجديد", "What's new in build %d": "و�
 
 # Shown once after the app updated itself, and any time from Help > What's New. Keep it short: one line per change.
 WHATS_NEW = {
-    "en": ["Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name. Works for Python, C and C++.",
+    "en": ["Quick Open (Ctrl+P): type part of a file name to open any file of your folder.",
+           "Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name. Works for Python, C and C++.",
            "After each update, Legend Code now tells you what changed (also in Help > What's New).",
            "The Help menu no longer shows 'About Legend Code' twice.",
            "Every update is now started and checked on Windows, Mac and Linux before it reaches you."],
-    "ar": ["الانتقال إلى دالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح. يشتغل مع بايثون و C و C++.",
+    "ar": ["فتح سريع (Ctrl+P): اكتب جزء من اسم الملف وينفتح لك أي ملف في مجلدك.",
+           "الانتقال إلى دالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح. يشتغل مع بايثون و C و C++.",
            "بعد كل تحديث، Legend Code يقول لك وش تغيّر (وتلقاها بعد في مساعدة > وش الجديد).",
            "قائمة مساعدة ما عادت تعرض «عن Legend Code» مرتين.",
            "كل تحديث صار ينفتح ويتجرّب على ويندوز وماك ولينكس قبل ما يوصلك."],
@@ -10531,6 +10536,8 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
+    ("Quick Open (Ctrl+P, also in File): type part of a file name to open any file of your folder. Files you opened lately come first.",
+     "فتح سريع (Ctrl+P، وتلقاه في ملف): اكتب جزء من اسم الملف وينفتح لك أي ملف في مجلدك، والملفات اللي فتحتها قريب تطلع أول."),
     ("Accounts: sign in and your work, settings and academy progress follow you to any device - or just continue as a guest.",
      "الحسابات: سجّل دخول وتنتقل أعمالك وإعداداتك وتقدمك في الأكاديمية لأي جهاز، أو ادخل كضيف عادي."),
     ("Friends and rooms: add a friend by username, invite them to a room and write the same code together, live.",
@@ -10635,6 +10642,7 @@ class AppCloudMixin:
         panel = th.get("pop", th.get("panel", th["bg"]))
         shade = tk.Frame(self.root, bg=mix(th["bg"], "#000000", .35))
         shade.place(x=0, y=0, relwidth=1, relheight=1)
+        self._whats_new_win = shade
         card = tk.Frame(shade, bg=panel, highlightthickness=1, highlightbackground=th.get("border", th["fg"]), padx=30, pady=24)
         card.place(relx=.5, rely=.5, anchor="center", width=600)
 
@@ -12028,7 +12036,7 @@ class App(AppCloudMixin):
         x, y = self.root.winfo_pointerx(), self.root.winfo_pointery()
         PopupMenu(self, [(("✓  " if n == self.theme_name else "     ") + n, "", lambda n=n: self.set_theme(n)) for n in THEME_ORDER], x, y)
 
-    MENU_ICON = {"New Python File": "newfile", "New C++ File": "newfile", "New C File": "newfile", "Open File…": "open", "Open Folder…": "openfolder",
+    MENU_ICON = {"New Python File": "newfile", "New C++ File": "newfile", "New C File": "newfile", "Open File…": "open", "Quick Open…": "search", "Open Folder…": "openfolder",
                  "Open Recent…": "folder", "Save": "save", "Save As…": "save", "Save All": "save", "Close Tab": "close", "Exit": "close",
                  "Find…": "search", "Replace…": "search", "Go to Line…": "terminal", "Go to Symbol…": "terminal", "Format Document": "files", "Run": "run",
                  "Run without debugging": "run", "Build only": "build", "Stop": "stop", "Show Terminal": "terminal", "Show Problems": "warn",
@@ -12058,7 +12066,7 @@ class App(AppCloudMixin):
                     ("New C++ File", "", lambda: self.new_file("cpp", starter=True)),
                     ("New C File", "", lambda: self.new_file("c", starter=True)),
                     ("New from template…", "", self._tmpl_menu), None,
-                    ("Open File…", "Ctrl+O", self.open_file), ("Open Folder…", "Ctrl+Shift+O", self.open_folder),
+                    ("Open File…", "Ctrl+O", self.open_file), ("Quick Open…", "Ctrl+P", self.quick_open), ("Open Folder…", "Ctrl+Shift+O", self.open_folder),
                     ("Open Recent…", "", self._recent_menu), None,
                     ("Save", "Ctrl+S", self.save), ("Save As…", "Ctrl+Shift+S", self.save_as), ("Save All", "", self.save_all), None,
                     ("Account & friends", "", lambda: self.open_account("friends")), ("Code rooms", "", lambda: self.open_account("rooms")),
@@ -12341,7 +12349,7 @@ class App(AppCloudMixin):
                  ("E", lambda: self.activity("explorer", True)), ("F", lambda: self.activity("search", True)),
                  ("O", self.open_folder), ("S", self.save_as), ("P", self.palette), ("T", self._theme_menu_center),
                  ("equal", lambda: self.zoom(1)), ("plus", lambda: self.zoom(1)), ("minus", lambda: self.zoom(-1)),
-                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
+                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("p", self.quick_open), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
         self._app_ctrl = {k: fn for k, fn in table}
         for mod in mods:
             for key, fn in table:
@@ -12900,6 +12908,31 @@ class App(AppCloudMixin):
                  (lambda line=line: ed.goto(line))) for name, kind, line in syms]
         CommandPalette(self, rows, hint="Type a function or class name…", empty="No matching symbols",
                        foot="↑ ↓ to choose · Enter to jump · Esc to close", raw=True)
+
+    def quick_open(self):
+        """Ctrl+P: type part of a file name to open any file of the open folder (recent files first)."""
+        root = self.explorer.root_path or self.cfg.get("folder") or ""
+        rows, seen = [], set()
+
+        def add(path, rel):
+            ap = os.path.abspath(path)
+            if ap in seen:
+                return
+            seen.add(ap)
+            folder = os.path.dirname(rel).replace("\\", "/")
+            rows.append((os.path.basename(path), folder, (lambda ap=ap: self.open_file(ap)), rel))
+        inside = lambda p: bool(root) and os.path.abspath(p).startswith(os.path.abspath(root) + os.sep)
+        for p in self.cfg.get("recent_files", []):
+            if os.path.isfile(p):
+                add(p, os.path.relpath(p, root).replace(os.sep, "/") if inside(p) else shorten_path(p, 60))
+        if root and os.path.isdir(root):
+            for rel in list_project_files(root):
+                add(os.path.join(root, rel), rel)
+        if not rows:
+            self.toast("Open a folder first, then Ctrl+P finds any file in it", "info", 2200)
+            return
+        CommandPalette(self, rows, hint="Type a file name…", empty="No matching files",
+                       foot="↑ ↓ to choose · Enter to open · Esc to close", raw=True, match=lambda c: c[3])
 
     def format_document(self):
         if self.cur and not self.home_visible:
@@ -13557,7 +13590,7 @@ class App(AppCloudMixin):
         for head, body in (
                 ("RUN", "  F5 / Ctrl+F5   Run            F7   Build only / check errors\n  Shift+F5        Stop"),
                 ("FILES", "  Ctrl+N / O / S      New / Open / Save\n  Ctrl+Shift+S        Save as\n  Ctrl+Shift+O        Open folder\n  Ctrl+W              Close tab\n  Ctrl+Tab            Next tab"),
-                ("EDITING", "  Tab / Shift+Tab     Indent / outdent (also snippets: main, for, cp ...)\n  Ctrl+/              Toggle comment\n  Ctrl+D              Duplicate line\n  Ctrl+Shift+K        Delete line\n  Alt+Up / Alt+Down   Move line\n  Ctrl+Space          Autocomplete\n  Ctrl+[              Fold / unfold block\n  Ctrl+F / H          Find / Replace\n  Ctrl+G              Go to line\n  Ctrl+Shift+R        Go to function / class"),
+                ("EDITING", "  Tab / Shift+Tab     Indent / outdent (also snippets: main, for, cp ...)\n  Ctrl+/              Toggle comment\n  Ctrl+D              Duplicate line\n  Ctrl+Shift+K        Delete line\n  Alt+Up / Alt+Down   Move line\n  Ctrl+Space          Autocomplete\n  Ctrl+[              Fold / unfold block\n  Ctrl+F / H          Find / Replace\n  Ctrl+G              Go to line\n  Ctrl+Shift+R        Go to function / class\n  Ctrl+P              Quick open a file of the folder"),
                 ("VIEW", "  Ctrl+B              Toggle sidebar\n  Ctrl+J              Toggle bottom panel\n  Ctrl+Shift+E / F    Explorer / Search\n  Ctrl+Shift+P        Command palette\n  Ctrl+Shift+T        Change theme\n  Ctrl+,              Settings\n  Ctrl + / - / 0      Zoom"),
                 ("AI", "  Ctrl+L              Open the AI chat\n  Ctrl+K              Ask the AI to write code at the cursor\n  Fix with AI         Button in the bottom panel")):
             t.insert("end", head + "\n", "h")
@@ -13823,6 +13856,26 @@ _SYM_C_FN = re.compile(r"^[ \t]*(?:[A-Za-z_][\w:<>,]*[ \t\*&]+)+\**&?([A-Za-z_~]
 _C_NOT_FN = {"if", "for", "while", "switch", "return", "else", "do", "case", "sizeof", "catch", "new", "delete", "throw"}
 
 
+QUICK_OPEN_EXT = {".py", ".pyw", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".txt", ".md", ".json",
+                  ".csv", ".toml", ".ini", ".cfg", ".yml", ".yaml", ".html", ".css", ".js", ".ts", ".xml", ".sql", ".sh", ".bat"}
+QUICK_OPEN_SKIP = {".git", "__pycache__", "node_modules", ".idea", ".vscode", ".venv", "venv", "env", ".mypy_cache",
+                   ".pytest_cache", "build", "dist"}
+
+
+def list_project_files(root, limit=5000):
+    """Text and code files under a folder, as paths relative to it (sorted, '/' separators). Pure: easy to test."""
+    out = []
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in QUICK_OPEN_SKIP and not d.startswith("."))
+        rel = os.path.relpath(cur, root)
+        for f in sorted(files):
+            if os.path.splitext(f)[1].lower() in QUICK_OPEN_EXT:
+                out.append(f if rel == "." else (rel.replace(os.sep, "/") + "/" + f))
+                if len(out) >= limit:
+                    return out
+    return out
+
+
 def find_symbols(src, lang):
     """Functions and classes in one file, as (name, kind, line) in file order. Pure: easy to test."""
     out, lines = [], src.split("\n")
@@ -13886,7 +13939,7 @@ def build_commands(app):
     C = [("New Python File", "Ctrl+N", lambda: app.new_file("python")),
          ("New C++ File", "", lambda: app.new_file("cpp", starter=True)),
          ("New C File", "", lambda: app.new_file("c", starter=True)),
-         ("Open File", "Ctrl+O", app.open_file), ("Open Folder", "Ctrl+Shift+O", app.open_folder),
+         ("Open File", "Ctrl+O", app.open_file), ("Quick Open", "Ctrl+P", app.quick_open), ("Open Folder", "Ctrl+Shift+O", app.open_folder),
          ("Save", "Ctrl+S", app.save), ("Save As", "Ctrl+Shift+S", app.save_as), ("Save All", "", app.save_all),
          ("Close Tab", "Ctrl+W", app.close_current),
          ("Run", "F5", app.run_current), ("Run without debugging", "Ctrl+F5", app.run_current),
@@ -13938,12 +13991,13 @@ class CommandPalette:
     MAXROWS = 9
 
     def __init__(self, app, cmds=None, hint="Type a command…", empty="No matching commands",
-                 foot="↑ ↓ to choose · Enter to run · Esc to close", raw=False):
+                 foot="↑ ↓ to choose · Enter to run · Esc to close", raw=False, match=None):
         app.close_popup()
         self.app = app
         th = T()
         self.cmds = build_commands(app) if cmds is None else cmds
         self.empty, self.raw = empty, raw                # raw: names are code, never translate them
+        self.match = match                               # text a query is matched against, per row (default: its name)
         self.shown = []
         self.sel = 0
         w = tk.Toplevel(app.root)
@@ -14009,12 +14063,12 @@ class CommandPalette:
             c.destroy()
         q = self.var.get().strip()
         if q:
-            scored = [(fuzzy_score(q, c[0] if self.raw else c[0] + " " + tr(c[0])), c) for c in self.cmds]
+            scored = [(fuzzy_score(q, self.match(c) if self.match else c[0] if self.raw else c[0] + " " + tr(c[0])), c) for c in self.cmds]
             self.shown = [c for s, c in sorted((x for x in scored if x[0] is not None), key=lambda x: x[0])][:self.MAXROWS]
         else:
             self.shown = self.cmds[:self.MAXROWS]
         self.rows = []
-        for i, (name, key, fn) in enumerate(self.shown):
+        for i, (name, key, fn) in enumerate(c[:3] for c in self.shown):
             row = tk.Frame(self.list, bg=th["pop"], cursor="hand2")
             row.pack(fill="x", pady=1)
             a = (tk.Label if self.raw else TLabel)(row, text=name, bg=th["pop"], fg=th["fg"], font=app.ui_font, anchor="w", padx=12, pady=6)

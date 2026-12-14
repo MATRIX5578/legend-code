@@ -10,6 +10,23 @@ def whats_new():
     app.show_whats_new()
     app.root.update()
     app._whats_new_win.destroy()
+def quick_open():
+    import tempfile
+    d = tempfile.mkdtemp(prefix="lc-qo-")
+    for rel in ("main.py", "game/helper_tools.py", "game/data.json", "node_modules/skip.js", "pic.png"):
+        os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True)
+        open(os.path.join(d, rel), "w").write("x = 1\n")
+    app.cfg["folder"] = d; app.explorer.set_root(d); app.root.update()
+    app.quick_open(); app.root.update()
+    pal = app.popup
+    assert isinstance(pal, ns["CommandPalette"]) and pal.match, pal
+    rels = [r[3] for r in pal.cmds]
+    assert "game/helper_tools.py" in rels and "main.py" in rels and not any("node_modules" in r for r in rels) and "pic.png" not in rels, rels
+    pal.var.set("helpr"); app.root.update()
+    assert pal.shown and pal.shown[0][3] == "game/helper_tools.py", [c[3] for c in pal.shown]
+    pal.run(); app.root.update(); app.root.after(80); app.root.update()
+    assert app.cur and app.cur.path and app.cur.path.endswith("helper_tools.py"), getattr(app.cur, "path", None)
+    note("quick open -> %s (%d files)" % (os.path.relpath(app.cur.path, d), len(pal.cmds)))
 def help_menu():
     app.open_menu("Help", app.menu_chips["Help"]); app.root.update()
     labels = [i[0] for i in app.menu_items("Help") if i]
@@ -31,6 +48,7 @@ steps = [
     ("home", lambda: app.show_home()),
     ("template", lambda: app.new_from_template([k for k in ns["TEMPLATES"] if "Snake" in k][0])),
     ("go to symbol", symbols),
+    ("quick open", quick_open),
     ("assistant", lambda: app.show_ai(True)),
     ("settings", lambda: app.open_settings("Appearance")),
     ("help menu", help_menu),

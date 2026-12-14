@@ -1,3 +1,12 @@
+## Legend Code 3.0.37
+
+- New: Quick Open (Ctrl+P, also in the File menu). Type part of a file name to open any file of your folder; files you opened lately come first.
+- Everything from 3.0.36 (accounts, friends and code rooms, the new Academy, Go to Symbol) is included.
+
+Tested by Rayan X · By حسان / MATRIX
+
+---
+
 ## Legend Code 3.0.36 — التحديث المحسن (The Enhanced Update)
 
 - Accounts: sign in and your settings, academy progress and the files in your "Legend Cloud" folder follow you to any device. Or continue as a guest.
