@@ -15,9 +15,22 @@ def help_menu():
     labels = [i[0] for i in app.menu_items("Help") if i]
     assert labels.count("About Legend Code") == 1, labels
     app.close_popup()
+def symbols():
+    app.goto_symbol(); app.root.update()
+    pal = app.popup
+    assert isinstance(pal, ns["CommandPalette"]) and pal.raw and pal.cmds, pal
+    name = pal.cmds[-1][0]
+    want = [ln for n, k, ln in ns["find_symbols"](app.cur.text.get("1.0", "end-1c"), app.cur.lang) if n == name][0]
+    pal.var.set(name); app.root.update()
+    pal.run(); app.root.update(); app.root.after(60); app.root.update()
+    import time; time.sleep(.1); app.root.update()
+    line = int(app.cur.text.index("insert").split(".")[0])
+    assert line == want, (name, line, want)
+    note("symbol %s -> line %d (%d symbols)" % (name, line, len(pal.cmds)))
 steps = [
     ("home", lambda: app.show_home()),
     ("template", lambda: app.new_from_template([k for k in ns["TEMPLATES"] if "Snake" in k][0])),
+    ("go to symbol", symbols),
     ("assistant", lambda: app.show_ai(True)),
     ("settings", lambda: app.open_settings("Appearance")),
     ("help menu", help_menu),

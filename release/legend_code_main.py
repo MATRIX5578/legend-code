@@ -861,6 +861,11 @@ STR_AR.update({"Python is needed to run Python files. Install it from python.org
 
 
 STR_AR.update({"Type a command…": "اكتب أمرًا…"})
+STR_AR.update({"Go to Symbol…": "الانتقال إلى دالة أو كلاس…", "Go to Symbol": "الانتقال إلى دالة أو كلاس",
+               "Type a function or class name…": "اكتب اسم دالة أو كلاس…", "No matching symbols": "ما فيه نتائج مطابقة",
+               "No functions or classes in this file": "ما فيه دوال أو كلاسات في هذا الملف",
+               "↑ ↓ to choose · Enter to jump · Esc to close": "↑ ↓ للاختيار · Enter للانتقال · Esc للإغلاق",
+               "sym:function": "دالة", "sym:class": "كلاس", "sym:line": "سطر"})
 STR_AR.update({"Legend Code was updated. Restart it to use the new version.": "تم تحديث Legend Code. أعد فتحه عشان تشتغل النسخة الجديدة.",
                "Automatic updates": "التحديث التلقائي", "Downloads new versions quietly; they apply the next time you open the app.": "ينزّل النسخ الجديدة بهدوء، وتشتغل في المرة الجاية اللي تفتح فيها البرنامج."})
 STR_AR.update({"Review AI changes": "راجع تعديلات المساعد", "Apply": "طبّق", "Cancel": "إلغاء", "No changes: the code is already the same": "ما فيه تغيير: الكود نفسه"})
@@ -900,10 +905,12 @@ STR_AR.update({"What's New": "وش الجديد", "What's new in build %d": "و�
 
 # Shown once after the app updated itself, and any time from Help > What's New. Keep it short: one line per change.
 WHATS_NEW = {
-    "en": ["After each update, Legend Code now tells you what changed (also in Help > What's New).",
+    "en": ["Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name. Works for Python, C and C++.",
+           "After each update, Legend Code now tells you what changed (also in Help > What's New).",
            "The Help menu no longer shows 'About Legend Code' twice.",
            "Every update is now started and checked on Windows, Mac and Linux before it reaches you."],
-    "ar": ["بعد كل تحديث، Legend Code يقول لك وش تغيّر (وتلقاها بعد في مساعدة > وش الجديد).",
+    "ar": ["الانتقال إلى دالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح. يشتغل مع بايثون و C و C++.",
+           "بعد كل تحديث، Legend Code يقول لك وش تغيّر (وتلقاها بعد في مساعدة > وش الجديد).",
            "قائمة مساعدة ما عادت تعرض «عن Legend Code» مرتين.",
            "كل تحديث صار ينفتح ويتجرّب على ويندوز وماك ولينكس قبل ما يوصلك."],
 }
@@ -10543,7 +10550,7 @@ class App:
 
     MENU_ICON = {"New Python File": "newfile", "New C++ File": "newfile", "New C File": "newfile", "Open File…": "open", "Open Folder…": "openfolder",
                  "Open Recent…": "folder", "Save": "save", "Save As…": "save", "Save All": "save", "Close Tab": "close", "Exit": "close",
-                 "Find…": "search", "Replace…": "search", "Go to Line…": "terminal", "Format Document": "files", "Run": "run",
+                 "Find…": "search", "Replace…": "search", "Go to Line…": "terminal", "Go to Symbol…": "terminal", "Format Document": "files", "Run": "run",
                  "Run without debugging": "run", "Build only": "build", "Stop": "stop", "Show Terminal": "terminal", "Show Problems": "warn",
                  "Compiler & Python settings…": "gear", "Open Assistant": "ai", "Explain last error": "ai", "Ask AI to write code here…": "ai", "Explain this code": "ai",
                  "Fix errors": "ai", "Improve this code": "ai", "Refactor": "ai", "Generate code…": "ai", "Add comments": "ai",
@@ -10583,7 +10590,7 @@ class App:
                     ("Paste", "Ctrl+V", lambda: ed(lambda e: e.text.event_generate("<<Paste>>"))),
                     ("Select All", "Ctrl+A", lambda: ed(lambda e: e.select_all())), None,
                     ("Find…", "Ctrl+F", lambda: self.findbar.show()), ("Replace…", "Ctrl+H", lambda: self.findbar.show(True)),
-                    ("Go to Line…", "Ctrl+G", self.goto_line), None,
+                    ("Go to Line…", "Ctrl+G", self.goto_line), ("Go to Symbol…", "Ctrl+Shift+R", self.goto_symbol), None,
                     ("Toggle Comment", "Ctrl+/", lambda: ed(lambda e: e.toggle_comment())),
                     ("Duplicate Line", "Ctrl+D", lambda: ed(lambda e: e.duplicate_line())),
                     ("Format Document", "", self.format_document)]
@@ -10647,7 +10654,7 @@ class App:
                  ("Ask AI about " + ("selection" if has else "this file"), "", lambda: q("explain")),
                  ("Fix with AI", "", lambda: q("fix")), ("Improve with AI", "", lambda: q("improve")),
                  ("Ask AI to write here…", "Ctrl+K", self.ai_inline), None,
-                 ("Go to Line…", "Ctrl+G", self.goto_line)]
+                 ("Go to Line…", "Ctrl+G", self.goto_line), ("Go to Symbol…", "Ctrl+Shift+R", self.goto_symbol)]
         PopupMenu(self, items, ev.x_root, ev.y_root)
 
     def tab_menu(self, ed, ev):
@@ -10852,7 +10859,7 @@ class App:
                  ("E", lambda: self.activity("explorer", True)), ("F", lambda: self.activity("search", True)),
                  ("O", self.open_folder), ("S", self.save_as), ("P", self.palette), ("T", self._theme_menu_center),
                  ("equal", lambda: self.zoom(1)), ("plus", lambda: self.zoom(1)), ("minus", lambda: self.zoom(-1)),
-                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
+                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
         self._app_ctrl = {k: fn for k, fn in table}
         for mod in mods:
             for key, fn in table:
@@ -11384,6 +11391,22 @@ class App:
         v = quick_input(self, "Go to line", "Line number (1 - %d)" % total, "", check, "Go")
         if v:
             ed.goto(int(v))
+
+    def goto_symbol(self):
+        if not self.cur or self.home_visible:
+            return
+        ed = self.cur
+        syms = find_symbols(ed.text.get("1.0", "end-1c"), ed.lang)
+        if not syms:
+            self.toast("No functions or classes in this file", "info", 1800)
+            return
+        kinds = {"def": "function", "function": "function", "class": "class", "struct": "struct",
+                 "enum": "enum", "namespace": "namespace"}
+        word = lambda w: w if _LANG[0] == "en" else STR_AR.get("sym:" + w, w)
+        rows = [(name, "%s  ·  %s %d" % (word(kinds.get(kind, kind)), word("line"), line),
+                 (lambda line=line: ed.goto(line))) for name, kind, line in syms]
+        CommandPalette(self, rows, hint="Type a function or class name…", empty="No matching symbols",
+                       foot="↑ ↓ to choose · Enter to jump · Esc to close", raw=True)
 
     def format_document(self):
         if self.cur and not self.home_visible:
@@ -12041,7 +12064,7 @@ class App:
         for head, body in (
                 ("RUN", "  F5 / Ctrl+F5   Run            F7   Build only / check errors\n  Shift+F5        Stop"),
                 ("FILES", "  Ctrl+N / O / S      New / Open / Save\n  Ctrl+Shift+S        Save as\n  Ctrl+Shift+O        Open folder\n  Ctrl+W              Close tab\n  Ctrl+Tab            Next tab"),
-                ("EDITING", "  Tab / Shift+Tab     Indent / outdent (also snippets: main, for, cp ...)\n  Ctrl+/              Toggle comment\n  Ctrl+D              Duplicate line\n  Ctrl+Shift+K        Delete line\n  Alt+Up / Alt+Down   Move line\n  Ctrl+Space          Autocomplete\n  Ctrl+[              Fold / unfold block\n  Ctrl+F / H          Find / Replace\n  Ctrl+G              Go to line"),
+                ("EDITING", "  Tab / Shift+Tab     Indent / outdent (also snippets: main, for, cp ...)\n  Ctrl+/              Toggle comment\n  Ctrl+D              Duplicate line\n  Ctrl+Shift+K        Delete line\n  Alt+Up / Alt+Down   Move line\n  Ctrl+Space          Autocomplete\n  Ctrl+[              Fold / unfold block\n  Ctrl+F / H          Find / Replace\n  Ctrl+G              Go to line\n  Ctrl+Shift+R        Go to function / class"),
                 ("VIEW", "  Ctrl+B              Toggle sidebar\n  Ctrl+J              Toggle bottom panel\n  Ctrl+Shift+E / F    Explorer / Search\n  Ctrl+Shift+P        Command palette\n  Ctrl+Shift+T        Change theme\n  Ctrl+,              Settings\n  Ctrl + / - / 0      Zoom"),
                 ("AI", "  Ctrl+L              Open the AI chat\n  Ctrl+K              Ask the AI to write code at the cursor\n  Fix with AI         Button in the bottom panel")):
             t.insert("end", head + "\n", "h")
@@ -12298,6 +12321,69 @@ class App:
 # ----------------------------------------------------------------------------
 #  Command palette (Ctrl+Shift+P)
 # ----------------------------------------------------------------------------
+_SYM_PY = re.compile(r"^([ \t]*)(?:async[ \t]+)?(def|class)[ \t]+([A-Za-z_]\w*)")
+_SYM_C_TYPE = re.compile(r"^[ \t]*(?:template[ \t]*<[^>]*>[ \t]*)?(class|struct|enum(?:[ \t]+class)?|namespace)[ \t]+([A-Za-z_]\w*)")
+_SYM_C_FN = re.compile(r"^[ \t]*(?:[A-Za-z_][\w:<>,]*[ \t\*&]+)+\**&?([A-Za-z_~][\w:~]*)[ \t]*\(")
+_C_NOT_FN = {"if", "for", "while", "switch", "return", "else", "do", "case", "sizeof", "catch", "new", "delete", "throw"}
+
+
+def find_symbols(src, lang):
+    """Functions and classes in one file, as (name, kind, line) in file order. Pure: easy to test."""
+    out, lines = [], src.split("\n")
+    if lang == "python":
+        stack, in_str = [], None                     # stack of (indent, name) for Class.method names
+        for i, ln in enumerate(lines, 1):
+            if in_str:
+                if in_str in ln:
+                    in_str = None
+                continue
+            m = _SYM_PY.match(ln)
+            if not m:
+                st = ln.strip()
+                for q in ('"""', "'''"):
+                    if st.count(q) % 2 == 1:
+                        in_str = q
+                        break
+                continue
+            ind = len(m.group(1).expandtabs(4))
+            while stack and stack[-1][0] >= ind:
+                stack.pop()
+            name = ".".join([n for _, n in stack] + [m.group(3)])
+            out.append((name, m.group(2), i))
+            stack.append((ind, m.group(3)))
+        return out
+    if lang in ("c", "cpp"):
+        in_cmt = False
+        for i, ln in enumerate(lines, 1):
+            code = ln
+            if in_cmt:
+                if "*/" not in code:
+                    continue
+                code, in_cmt = code.split("*/", 1)[1], False
+            if "/*" in code and "*/" not in code.split("/*", 1)[1]:
+                code, in_cmt = code.split("/*", 1)[0], True
+            code = code.split("//", 1)[0]
+            st = code.strip()
+            if not st or st.startswith("#"):
+                continue
+            m = _SYM_C_TYPE.match(code)
+            if m and (not st.endswith(";") or "{" in st):      # skip forward declarations only
+                out.append((m.group(2), m.group(1).split()[0], i))
+                continue
+            m = _SYM_C_FN.match(code)
+            if not m or m.group(1) in _C_NOT_FN or st.endswith(";"):
+                continue
+            nxt = ""
+            for j in range(i, min(i + 3, len(lines))):        # the body may open on a following line
+                if lines[j].strip():
+                    nxt = lines[j].strip()
+                    break
+            if "{" in code or nxt.startswith("{") or (code.rstrip().endswith(",") or nxt.startswith(":")):
+                out.append((m.group(1), "function", i))
+        return out
+    return out
+
+
 def build_commands(app):
     ed = app._ed
     q = lambda k: app.ai_panel.quick(k)
@@ -12318,7 +12404,8 @@ def build_commands(app):
          ("Show Debug Console", "", lambda: app.show_panel(True, "Debug Console")),
          ("Settings", "Ctrl+,", app.open_settings), ("Change Theme", "Ctrl+Shift+T", app._theme_menu),
          ("Find", "Ctrl+F", lambda: app.findbar.show()), ("Replace", "Ctrl+H", lambda: app.findbar.show(True)),
-         ("Go to Line", "Ctrl+G", app.goto_line), ("Format Document", "", app.format_document),
+         ("Go to Line", "Ctrl+G", app.goto_line), ("Go to Symbol", "Ctrl+Shift+R", app.goto_symbol),
+         ("Format Document", "", app.format_document),
          ("Toggle Comment", "Ctrl+/", lambda: ed(lambda e: e.toggle_comment())),
          ("Fold All", "", lambda: ed(lambda e: e.fold_all())), ("Unfold All", "", lambda: ed(lambda e: e.unfold_all())),
          ("Toggle Word Wrap", "", app.toggle_wrap),
@@ -12354,11 +12441,13 @@ def fuzzy_score(q, s):
 class CommandPalette:
     MAXROWS = 9
 
-    def __init__(self, app):
+    def __init__(self, app, cmds=None, hint="Type a command…", empty="No matching commands",
+                 foot="↑ ↓ to choose · Enter to run · Esc to close", raw=False):
         app.close_popup()
         self.app = app
         th = T()
-        self.cmds = build_commands(app)
+        self.cmds = build_commands(app) if cmds is None else cmds
+        self.empty, self.raw = empty, raw                # raw: names are code, never translate them
         self.shown = []
         self.sel = 0
         w = tk.Toplevel(app.root)
@@ -12377,14 +12466,14 @@ class CommandPalette:
         style_entry(self.entry, "pop")
         self.entry.configure(highlightthickness=0)
         self.entry.pack(fill="x", padx=16, pady=(14, 10), ipady=4)
-        self.hint = TLabel(body, text="Type a command…", bg=th["pop"], fg=th["dim"], font=(app.ui_font.cget("family"), fs(12)))
+        self.hint = TLabel(body, text=hint, bg=th["pop"], fg=th["dim"], font=(app.ui_font.cget("family"), fs(12)))
         self.hint.place(x=20, y=17)
         self.hint.bind("<Button-1>", lambda e: self.entry.focus_set())
         self.var.trace_add("write", lambda *a: self.hint.place_forget() if self.var.get() else self.hint.place(x=20, y=17))
         tk.Frame(body, height=1, bg=th["border"]).pack(fill="x")
         self.list = tk.Frame(body, bg=th["pop"])
         self.list.pack(fill="x", padx=6, pady=6)
-        self.foot = TLabel(body, text="↑ ↓ to choose · Enter to run · Esc to close", bg=th["pop"], fg=th["dim"], font=app.ui_font, anchor="w", padx=16, pady=6)
+        self.foot = TLabel(body, text=foot, bg=th["pop"], fg=th["dim"], font=app.ui_font, anchor="w", padx=16, pady=6)
         self.foot.pack(fill="x")
         W = 600
         app.root.update_idletasks()
@@ -12424,7 +12513,7 @@ class CommandPalette:
             c.destroy()
         q = self.var.get().strip()
         if q:
-            scored = [(fuzzy_score(q, c[0] + " " + tr(c[0])), c) for c in self.cmds]
+            scored = [(fuzzy_score(q, c[0] if self.raw else c[0] + " " + tr(c[0])), c) for c in self.cmds]
             self.shown = [c for s, c in sorted((x for x in scored if x[0] is not None), key=lambda x: x[0])][:self.MAXROWS]
         else:
             self.shown = self.cmds[:self.MAXROWS]
@@ -12432,7 +12521,7 @@ class CommandPalette:
         for i, (name, key, fn) in enumerate(self.shown):
             row = tk.Frame(self.list, bg=th["pop"], cursor="hand2")
             row.pack(fill="x", pady=1)
-            a = TLabel(row, text=name, bg=th["pop"], fg=th["fg"], font=app.ui_font, anchor="w", padx=12, pady=6)
+            a = (tk.Label if self.raw else TLabel)(row, text=name, bg=th["pop"], fg=th["fg"], font=app.ui_font, anchor="w", padx=12, pady=6)
             a.pack(side="left", fill="x", expand=True)
             b = TLabel(row, text=K(key), bg=th["pop"], fg=th["muted"], font=app.ui_font, anchor="e", padx=12)
             b.pack(side="right")
@@ -12441,7 +12530,7 @@ class CommandPalette:
                 wd.bind("<ButtonRelease-1>", lambda e, i=i: (self.select(i), self.run()))
             self.rows.append((row, a, b))
         if not self.shown:
-            TLabel(self.list, text="No matching commands", bg=th["pop"], fg=th["muted"], font=app.ui_font, pady=14).pack()
+            TLabel(self.list, text=self.empty, bg=th["pop"], fg=th["muted"], font=app.ui_font, pady=14).pack()
         try:                                                 # the window is exactly as tall as its content
             self.w.update_idletasks()
             self.w.geometry("%dx%d" % (self.W, self.w.winfo_reqheight()))
