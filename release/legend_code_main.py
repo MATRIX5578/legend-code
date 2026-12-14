@@ -49,7 +49,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 34                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 35                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -895,6 +895,18 @@ STR_AR.update({"Legend Academy": "أكاديمية ليجيند", "Level": "ال
                "The assistant is writing a new exercise…": "المساعد يكتب تمرين جديد…",
                "Certificate saved in Documents - print it or save as PDF from the browser": "انحفظت الشهادة في المستندات - اطبعها أو احفظها PDF من المتصفح"})
 STR_AR.update({"About Legend Code": "عن Legend Code", "OK": "تمام"})
+STR_AR.update({"What's New": "وش الجديد", "What's new in build %d": "وش الجديد في النسخة %d",
+               "Legend Code updated to build %d": "تحدّث Legend Code للنسخة %d", "See what's new": "شوف الجديد"})
+
+# Shown once after the app updated itself, and any time from Help > What's New. Keep it short: one line per change.
+WHATS_NEW = {
+    "en": ["After each update, Legend Code now tells you what changed (also in Help > What's New).",
+           "The Help menu no longer shows 'About Legend Code' twice.",
+           "Every update is now started and checked on Windows, Mac and Linux before it reaches you."],
+    "ar": ["بعد كل تحديث، Legend Code يقول لك وش تغيّر (وتلقاها بعد في مساعدة > وش الجديد).",
+           "قائمة مساعدة ما عادت تعرض «عن Legend Code» مرتين.",
+           "كل تحديث صار ينفتح ويتجرّب على ويندوز وماك ولينكس قبل ما يوصلك."],
+}
 STR_AR.update({"Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)": "نسخة بايثون عندك أجدد من اللي يدعمها %s - صرت أستخدم بايثون 3.12 اللي داخل Legend Code (تقدر تغيّره من الإعدادات > Python)",
                "Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
                "Could not install %s": "ما قدرت أثبّت %s", "%s installed - running again": "تم تثبيت %s - أشغّل الكود من جديد",
@@ -9694,6 +9706,8 @@ class App:
         except Exception:
             pass
         self.cfg = load_config()
+        self._prev_build = self.cfg.get("seen_build", 0 if os.path.exists(CONFIG_PATH) else None)   # None = first start ever
+        self.cfg["seen_build"] = APP_BUILD
         if safe:
             if os.path.exists(SESSION_PATH):             # keep the last session safe: it can be restored from Settings > Advanced
                 try:
@@ -9818,6 +9832,8 @@ class App:
             self._greet()
         self.root.after(1200, self._offer_shortcut)
         self.root.after(8000, self._update_check)
+        if not self.safe:
+            self.root.after(3500, self._whats_new_check)
         demo = os.environ.get("LEGEND_SHOTS")                 # screenshot automation for the download page (off unless set)
         if demo and os.path.isfile(demo):
             self.root.after(2500, lambda: exec(open(demo, encoding="utf-8").read(), {"app": self, "ns": globals()}))
@@ -10369,6 +10385,39 @@ class App:
         w.geometry("+%d+%d" % (self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_reqwidth()) // 2,
                                self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_reqheight()) // 3))
 
+    def _whats_new_check(self):
+        """Once after the app updated itself: a quiet toast with a link to what changed. Never on a first install."""
+        prev = getattr(self, "_prev_build", None)
+        if isinstance(prev, int) and prev < APP_BUILD and WHATS_NEW.get("en"):
+            self.toast(tr("Legend Code updated to build %d") % APP_BUILD, "success", 9000, (tr("See what's new"), self.show_whats_new))
+        save_config(self.cfg)
+
+    def show_whats_new(self):
+        th, ar = self.theme, self.cfg.get("ui_lang") == "ar"
+        lines = WHATS_NEW.get("ar" if ar else "en") or WHATS_NEW.get("en") or []
+        w = tk.Toplevel(self.root)
+        w.title(tr("What's New"))
+        w.configure(bg=th["bg"])
+        w.transient(self.root)
+        w.resizable(False, False)
+        fam = self.ui_font.cget("family")
+        tk.Label(w, text=visual(tr("What's new in build %d") % APP_BUILD), font=(fam, fs(18), "bold"), bg=th["bg"], fg=th["accent"]).pack(padx=36, pady=(26, 12))
+        for line in lines:
+            row = tk.Frame(w, bg=th["bg"])
+            row.pack(fill="x", padx=36, pady=3)
+            side, anchor = ("right", "e") if ar else ("left", "w")
+            tk.Label(row, text="●", font=(fam, fs(8)), bg=th["bg"], fg=th["accent"]).pack(side=side, anchor="n", pady=(4, 0), padx=(0, 0) if ar else (0, 8))
+            tk.Label(row, text=visual(line), font=(fam, fs(11)), bg=th["bg"], fg=th["fg"], wraplength=440, justify="right" if ar else "left",
+                     anchor=anchor).pack(side=side, padx=(8, 0) if ar else (0, 0))
+        tk.Label(w, text=visual("حسان · MATRIX"), font=(fam, fs(9)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(pady=(14, 4))
+        Btn(w, "OK", w.destroy, kind="primary", role="bg", height=28, padx=18).pack(pady=(4, 22))
+        w.bind("<Escape>", lambda e: w.destroy())
+        self.root.update_idletasks()
+        w.update_idletasks()
+        w.geometry("+%d+%d" % (self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_reqwidth()) // 2,
+                               self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_reqheight()) // 3))
+        self._whats_new_win = w
+
     def _menu_hover_open(self, name, chip):
         try:
             x, y = self.root.winfo_pointerxy()
@@ -10500,7 +10549,7 @@ class App:
                  "Fix errors": "ai", "Improve this code": "ai", "Refactor": "ai", "Generate code…": "ai", "Add comments": "ai",
                  "Write tests": "ai", "Stop AI": "stop", "AI settings…": "gear", "Toggle Sidebar": "sidebar", "Toggle Bottom Panel": "panel",
                  "Toggle Assistant": "ai", "Full Screen": "panel", "Home Page": "home", "Explorer": "files", "Search in Files": "search", "Theme…": "gear",
-                 "Command Palette": "terminal", "Keyboard Shortcuts": "terminal", "About Legend Code": "home", "Open crash log": "warn"}
+                 "Command Palette": "terminal", "Keyboard Shortcuts": "terminal", "About Legend Code": "home", "What's New": "home", "Open crash log": "warn"}
     ICON_HUE = {"newfile": "files", "open": "files", "openfolder": "files", "folder": "files", "save": "files", "files": "files",
                 "search": "search", "run": "run", "build": "run", "stop": "gear", "ai": "ai", "gear": "gear", "home": "home", "close": "gear"}
 
@@ -10577,7 +10626,7 @@ class App:
                     ("Open file location", "", self._reveal_file)]
         return [("About Legend Code", "", self.show_about), None, ("Keyboard Shortcuts", "", self.show_help), ("Command Palette", "Ctrl+Shift+P", self.palette),
                 ("Home Page", "", self.show_home), None,
-                ("Open crash log", "", self.open_crash_log), ("About Legend Code", "", self.about)]
+                ("What's New", "", self.show_whats_new), ("Open crash log", "", self.open_crash_log)]
 
     def editor_menu(self, ed, ev):
         t = ed.text
@@ -10737,9 +10786,6 @@ class App:
         prev = SESSION_PATH + ".prev"
         n = self._recover_backup(prev if os.path.exists(prev) else None) if (os.path.exists(prev) or os.path.exists(SESSION_PATH)) else 0
         self.toast((tr("Recovered %d unsaved file(s)") % n) if n else tr("No unsaved work to recover"), "success" if n else "info")
-
-    def about(self):
-        messagebox.showinfo(APP, "%s v%s\nCode. Build. Create.\n\nA fast, friendly IDE for Python and C/C++.\nBuilt-in AI - no account needed." % (APP, VERSION))
 
     # ---- shortcuts -----------------------------------------------------------------------------------
     _VK_SYM = {186: "semicolon", 187: "equal", 188: "comma", 189: "minus", 190: "period", 191: "slash", 219: "bracketleft", 221: "bracketright", 192: "grave"}

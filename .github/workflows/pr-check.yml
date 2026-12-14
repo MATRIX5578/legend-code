@@ -1,0 +1,74 @@
+name: PR check
+# Runs on every pull request: nothing here publishes anything.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Release files agree with each other
+        run: |
+          python - <<'PY'
+          import hashlib, json, re, sys, zipfile
+          src = open("release/legend_code_main.py", "rb").read()
+          compile(src.decode("utf-8"), "legend_code_main.py", "exec")
+          info = json.load(open("release/version.json"))
+          build = int(re.search(rb"^APP_BUILD = (\d+)", src, re.M).group(1))
+          errs = []
+          if build != info["build"]: errs.append("APP_BUILD %d but version.json says %d" % (build, info["build"]))
+          if hashlib.sha256(src).hexdigest() != info["sha256"]: errs.append("version.json sha256 does not match legend_code_main.py")
+          if open("tests/legend_code_main.py", "rb").read() != src: errs.append("tests/legend_code_main.py is not the same as release/")
+          z = zipfile.ZipFile("release/Legend-Code-Windows.zip")
+          if z.read("Legend Code/app/legend_code_main.py") != src: errs.append("the Windows zip has a different legend_code_main.py")
+          print("\n".join(errs) or "all release files match build %d" % build)
+          sys.exit(1 if errs else 0)
+          PY
+
+  start:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Start the app and open its main parts
+        shell: bash
+        run: |
+          mkdir -p out h
+          echo '{"name_asked": true, "greeting": false, "auto_update": false, "shortcut_offered": true}' > h/.legend_ide.json
+          export HOME="$PWD/h" LEGEND_SHOTS="$PWD/tests/smoke_ci.py" LEGEND_SHOTS_OUT="$PWD/out"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export USERPROFILE="$(cygpath -w $PWD/h)" LEGEND_SHOTS="$(cygpath -w $PWD/tests/smoke_ci.py)" LEGEND_SHOTS_OUT="$(cygpath -w $PWD/out)"
+          fi
+          RUN="python release/legend_code_main.py"
+          [ "$RUNNER_OS" = Linux ] && RUN="xvfb-run -a $RUN"
+          $RUN > log.txt 2>&1 &
+          for i in $(seq 1 90); do [ -f out/OK ] && break; sleep 1; done
+          sleep 3
+          echo "--- steps"; cat out/steps.txt 2>/dev/null || true
+          echo "--- log"; tail -30 log.txt || true
+          fail=0
+          [ -f out/OK ] || { echo "::error::the app did not finish the steps"; fail=1; }
+          [ -s out/error.txt ] && { echo "::error::a step failed"; cat out/error.txt; fail=1; }
+          [ -s h/.legend_ide_crash.log ] && { echo "::error::internal error in the crash log"; cat h/.legend_ide_crash.log; fail=1; }
+          exit $fail
+
+  engine:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pygame-ce
+      - run: python tests/engine_ci.py

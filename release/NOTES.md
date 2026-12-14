@@ -1,7 +1,8 @@
-## Legend Code 3.0.34
+## Legend Code 3.0.35
 
-- Side panels (Explorer, Search, Run & Build) and the Assistant no longer cut off their content on screens with display scaling (125%, 150%...): they now open at least as wide as their content needs.
-- Liquid Glass buttons in the Assistant and side panels are easier to see.
+- After each update, Legend Code now tells you what changed, with a quiet note and a "See what's new" card (also in Help > What's New).
+- The Help menu no longer shows "About Legend Code" twice.
+- Every update is now started and checked automatically on Windows, Mac and Linux before it is published.
 - Windows and Mac.
 
 By حسان / MATRIX
