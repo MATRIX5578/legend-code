@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 38                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 39                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -10961,7 +10961,7 @@ class AppCloudMixin:
         self.cloud.call(work, ok, lambda m: self.root.after(60000, self._cloud_invites))
 
     # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
-    ADMIN_HASH = "b88ed856d0868eeef70e24155b2d66291e9163a691c2648828d0b2afc9bb4d0f"
+    ADMIN_HASH = "c072145b16e5b564c5d76a33616caaa2186a1a0ef9d7831e0a9991b0e685742b"
 
     def _check_admin(self):
         if not self.cloud.signed_in():

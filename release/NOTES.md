@@ -1,4 +1,4 @@
-## Legend Code 3.0.38
+## Legend Code 3.0.39
 
 - Messages from Legend Code: important news now appears once inside the app.
 - Behind-the-scenes improvements to accounts.
