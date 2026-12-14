@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 37                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 38                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -7405,6 +7405,31 @@ STR_AR.update({
 })
 
 
+def bring_front(w, root):
+    """Open a window in front and keep it there: a menu closing hands focus back to the main window, which used to
+    push a freshly opened window behind it (it flashed and vanished)."""
+    try:
+        w.transient(root)
+    except tk.TclError:
+        pass
+
+    def up(n=0):
+        try:
+            if not w.winfo_exists():
+                return
+            w.deiconify()
+            w.lift()
+            w.focus_force()
+            if n == 0:
+                w.attributes("-topmost", True)
+                w.after(400, lambda: w.winfo_exists() and w.attributes("-topmost", False))
+            if n < 2:
+                w.after(120, lambda: up(n + 1))
+        except tk.TclError:
+            pass
+    w.after(30, up)
+
+
 def log_crash(where):
     """Append the current exception to the crash log (never raises)."""
     try:
@@ -7541,6 +7566,7 @@ class AcademyWindow:
         panel = th.get("panel", th["bg"])
         muted = th.get("muted", th["fg"])
         self.w = w = tk.Toplevel(app.root)
+        bring_front(w, app.root)
         w.title(tr("Legend Academy"))
         w.configure(bg=th["bg"])
         w.geometry("1120x720")
@@ -10256,14 +10282,22 @@ class Cloud:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, "w", encoding="utf-8", newline="\n") as f:
                 f.write(r["content"])
+            if ts:
+                try:
+                    os.utime(dst, (ts, ts))
+                except OSError:
+                    pass
             got["files"] += 1
+            got.setdefault("paths", []).append(dst)
         return got
 
-    def push(self, data, files=None):
-        """Upload settings/progress and changed files (worker thread)."""
+    def push(self, data, files=None, extra=None):
+        """Upload settings/progress, the Legend Cloud folder and your open/recent work (worker thread)."""
         self._http("POST", "/rest/v1/user_data", {"user_id": self.uid, "data": data, "updated_at": _iso_now()},
                    prefer="resolution=merge-duplicates")
         local = self._local_files()
+        for rel, (content, mt) in (extra or {}).items():
+            local[rel] = (content, mt)
         sent = self.s.setdefault("sent", {})
         batch = []
         for rel, (content, mt) in local.items():
@@ -10796,6 +10830,44 @@ class AppCloudMixin:
         self._login_form(card, bg, signed, guest=guest)
 
     # ---- sync glue ----
+    def _work_files(self):
+        """Your work for the account: every open tab (saved or not) and recent files, as Work/<name> -> (text, mtime)."""
+        out, used = {}, {}
+        cloud_root = os.path.abspath(CLOUD_DIR) + os.sep
+
+        def add(name, path, text, mt):
+            if path and os.path.abspath(path).startswith(cloud_root):
+                rel = os.path.relpath(path, CLOUD_DIR).replace("\\", "/")
+                out[rel] = (text, mt)
+                return
+            key = name.lower()
+            if key in used and used[key] != (path or name):
+                stem, ext = os.path.splitext(name)
+                name = "%s-%s%s" % (stem, hashlib.sha1((path or "").encode("utf-8")).hexdigest()[:4], ext)
+            used[name.lower()] = path or name
+            out["Work/" + name] = (text, mt)
+        for e in self.editors:
+            if getattr(e, "room", None) is not None:
+                continue
+            try:
+                txt = e.get_text()
+            except tk.TclError:
+                continue
+            if not txt.strip() or len(txt) > 300_000:
+                continue
+            add(os.path.basename(e.path) if e.path else e.title(), e.path, txt, time.time() if e.dirty or not e.path else os.path.getmtime(e.path) if os.path.exists(e.path) else time.time())
+        for p in (self.cfg.get("recent_files") or [])[:40]:
+            if not p or not os.path.isfile(p) or any(e.path == p for e in self.editors):
+                continue
+            try:
+                if os.path.getsize(p) > 300_000:
+                    continue
+                with open(p, encoding="utf-8") as f:
+                    add(os.path.basename(p), p, f.read(), os.path.getmtime(p))
+            except (OSError, UnicodeDecodeError):
+                continue
+        return out
+
     def _sync_data(self):
         return {"cfg": {k: self.cfg.get(k) for k in CLOUD_CFG_KEYS if k in self.cfg}, "academy": academy_load(), "v": 1}
 
@@ -10825,8 +10897,17 @@ class AppCloudMixin:
                 pass
         n = (got or {}).get("files", 0)
         if n:
-            self.toast(_A("%d files came from your account into the Legend Cloud folder", "وصلت %d ملفات من حسابك لمجلد Legend Cloud") % n,
-                       "success", 4500)
+            opened = 0
+            for p in (got.get("paths") or []):
+                if opened >= 8 or any(e.path and os.path.abspath(e.path) == os.path.abspath(p) for e in self.editors):
+                    continue
+                try:
+                    self.open_file(p)
+                    opened += 1
+                except Exception:
+                    pass
+            self.toast(_A("%d files came from your account (folder: Legend Cloud)", "وصلت %d ملفات من حسابك (في مجلد Legend Cloud)") % n,
+                       "success", 6000, action=(_A("Open folder", "افتح المجلد"), lambda: self.open_recent_folder(CLOUD_DIR)))
         self.cloud_push_soon(2000)
 
     def _cloud_start(self):
@@ -10855,7 +10936,8 @@ class AppCloudMixin:
         def go():
             self._cpush = None
             data = self._sync_data()
-            self.cloud.call(lambda: self.cloud.push(data), None, lambda m: self.set_status(_A("Cloud: ", "السحابة: ") + m))
+            work = self._work_files()
+            self.cloud.call(lambda: self.cloud.push(data, extra=work), None, lambda m: self.set_status(_A("Cloud: ", "السحابة: ") + m))
         self._cpush = self.root.after(ms, go)
 
     def _cloud_invites(self):
@@ -10900,6 +10982,7 @@ class AppCloudMixin:
         anchor = "e" if ar else "w"
         w = tk.Toplevel(self.root)
         self._acct = w
+        bring_front(w, self.root)
         w.title(_A("Account", "الحساب"))
         w.configure(bg=bg)
         w.geometry("580x660")
@@ -12781,8 +12864,7 @@ class App(AppCloudMixin):
         self.tabbar.refresh()
         self.update_title()
         try:
-            if os.path.abspath(path).startswith(os.path.abspath(CLOUD_DIR) + os.sep):
-                self.cloud_push_soon(1500)
+            self.cloud_push_soon(2000)                   # signed in: your saved work goes to your account
         except Exception:
             pass
         if not quiet:
