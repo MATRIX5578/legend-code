@@ -1,0 +1,123 @@
+name: PR check
+# Runs on every pull request: nothing here publishes anything.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Release files agree with each other
+        run: |
+          python - <<'PY'
+          import hashlib, json, re, sys, zipfile
+          src = open("release/legend_code_main.py", "rb").read()
+          compile(src.decode("utf-8"), "legend_code_main.py", "exec")
+          info = json.load(open("release/version.json"))
+          build = int(re.search(rb"^APP_BUILD = (\d+)", src, re.M).group(1))
+          errs = []
+          if build != info["build"]: errs.append("APP_BUILD %d but version.json says %d" % (build, info["build"]))
+          if hashlib.sha256(src).hexdigest() != info["sha256"]: errs.append("version.json sha256 does not match legend_code_main.py")
+          if open("tests/legend_code_main.py", "rb").read() != src: errs.append("tests/legend_code_main.py is not the same as release/")
+          z = zipfile.ZipFile("release/Legend-Code-Windows.zip")
+          if z.read("Legend Code/app/legend_code_main.py") != src: errs.append("the Windows zip has a different legend_code_main.py")
+          print("\n".join(errs) or "all release files match build %d" % build)
+          sys.exit(1 if errs else 0)
+          PY
+      - uses: actions/upload-artifact@v4
+        with: { name: Legend-Code-Windows, path: release/Legend-Code-Windows.zip, compression-level: 0 }
+
+  start:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Start the app and open its main parts
+        shell: bash
+        run: |
+          mkdir -p out h
+          echo '{"name_asked": true, "greeting": false, "auto_update": false, "shortcut_offered": true}' > h/.legend_ide.json
+          export HOME="$PWD/h" LEGEND_SHOTS="$PWD/tests/smoke_ci.py" LEGEND_SHOTS_OUT="$PWD/out"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export USERPROFILE="$(cygpath -w $PWD/h)" LEGEND_SHOTS="$(cygpath -w $PWD/tests/smoke_ci.py)" LEGEND_SHOTS_OUT="$(cygpath -w $PWD/out)"
+          fi
+          RUN="python release/legend_code_main.py"
+          [ "$RUNNER_OS" = Linux ] && RUN="xvfb-run -a $RUN"
+          $RUN > log.txt 2>&1 &
+          for i in $(seq 1 90); do [ -f out/OK ] && break; sleep 1; done
+          sleep 3
+          echo "--- steps"; cat out/steps.txt 2>/dev/null || true
+          echo "--- log"; tail -30 log.txt || true
+          fail=0
+          [ -f out/OK ] || { echo "::error::the app did not finish the steps"; fail=1; }
+          [ -s out/error.txt ] && { echo "::error::a step failed"; cat out/error.txt; fail=1; }
+          [ -s h/.legend_ide_crash.log ] && { echo "::error::internal error in the crash log"; cat h/.legend_ide_crash.log; fail=1; }
+          exit $fail
+
+  engine:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pygame-ce
+      - run: python tests/engine_ci.py
+
+  mac-app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Legend Code.app with Python inside (Apple Silicon + Intel)
+        run: |
+          set -e
+          V=3.12
+          API=https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest
+          J=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" $API)
+          url() { echo "$J" | python3 -c "import json,sys,re;a=[x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-$V\.\d+\+\d+-$1-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])];print(a[0])"; }
+          mkdir -p work && cd work
+          A="Legend-Code-Mac/Legend Code.app/Contents"
+          mkdir -p "$A/MacOS" "$A/Resources"
+          cp ../macbuild/skeleton/Info.plist "$A/Info.plist"
+          cp ../macbuild/skeleton/legend_code.icns "$A/Resources/"
+          cp ../macbuild/skeleton/guide.html "Legend-Code-Mac/اقرأني - How to install.html"
+          for arch in aarch64 x86_64; do
+            curl -fsSL "$(url $arch)" -o py.tgz
+            mkdir -p p && tar -xzf py.tgz -C p
+            dst=$([ $arch = aarch64 ] && echo arm64 || echo x86_64)
+            mv p/python "$A/Resources/python-$dst"; rm -rf p py.tgz
+            rm -rf "$A/Resources/python-$dst/lib/python$V/test" "$A/Resources/python-$dst/lib/python$V/idlelib/idle_test"
+          done
+          cp ../release/legend_code_main.py "$A/Resources/legend_code_main.py"
+          cp ../macbuild/LegendCode "$A/MacOS/LegendCode"; chmod +x "$A/MacOS/LegendCode"
+          cp ../macbuild/install-mac.sh Legend-Code-Mac/install.sh; chmod +x Legend-Code-Mac/install.sh
+          /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$A/Info.plist" || true
+          codesign --force --deep -s - "Legend-Code-Mac/Legend Code.app"
+          ditto -c -k --keepParent Legend-Code-Mac ../Legend-Code-Mac.zip
+          ls -la ..
+      - name: Test on this Mac (Apple Silicon)
+        run: |
+          set -e
+          mkdir -p shots; export LEGEND_SHOTS="$PWD/macbuild/smoke_steps.py" LEGEND_SHOTS_OUT="$PWD/shots" HOME="$PWD/home"
+          mkdir -p "$HOME"; echo '{"name_asked": true, "greeting": false, "auto_update": false}' > "$HOME/.legend_ide.json"
+          "work/Legend-Code-Mac/Legend Code.app/Contents/MacOS/LegendCode" & PID=$!
+          for i in $(seq 1 40); do [ -f shots/OK ] && break; sleep 1; done
+          sleep 3; kill $PID 2>/dev/null || true
+          cat "$HOME/Library/Logs/LegendCode.log" || true; cat shots/error.txt 2>/dev/null || true
+          test -f shots/OK
+      - name: Test Intel Python under Rosetta
+        run: |
+          arch -x86_64 "work/Legend-Code-Mac/Legend Code.app/Contents/Resources/python-x86_64/bin/python3" -c "import tkinter, ssl, sqlite3; print('intel python ok', tkinter.TkVersion)"
+      - uses: actions/upload-artifact@v4
+        with: { name: Legend-Code-Mac, path: Legend-Code-Mac.zip }
