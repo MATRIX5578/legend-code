@@ -1,0 +1,45 @@
+"""Live check of Legend Cloud against the real Supabase project baked into the app (run in GitHub Actions)."""
+import os, sys, random, string, types
+os.environ["HOME"] = os.path.abspath("ci_home"); os.makedirs(os.environ["HOME"], exist_ok=True)
+g = {"__name__": "lc"}
+exec(compile(open(sys.argv[1], encoding="utf-8").read(), "main", "exec"), g)
+assert g["SUPA_URL"] and g["SUPA_KEY"], "cloud keys missing"
+dummy = types.SimpleNamespace(root=types.SimpleNamespace(after=lambda *a: None), cfg={})
+tag = "".join(random.choice(string.ascii_lowercase) for _ in range(6))
+A, B = g["Cloud"](dummy), g["Cloud"](dummy)
+for c in (A, B):
+    c._save = lambda: None
+A.sign_up("legendci.%sa@gmail.com" % tag, "Ci-pass-%s1" % tag, "ci_%sa" % tag); print("A up", A.username)
+B.sign_up("legendci.%sb@gmail.com" % tag, "Ci-pass-%s2" % tag, "ci_%sb" % tag); print("B up", B.username)
+print("add:", A.add_friend(B.username))
+fb = B.friends(); print("B sees", [(f["username"], f["status"], f["incoming"]) for f in fb])
+B.accept_friend(fb[0]["id"])
+assert A.friends()[0]["status"] == "accepted"
+rid = A.create_room("CI room", "python"); A.invite(rid, B.uid)
+rb = B.rooms(); print("B rooms", rb); assert rb and not rb[0]["accepted"]
+B.accept_room(rid)
+f = B.room_file(rid); print("file", f["path"], f["rev"])
+ok = B._http("PATCH", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&rev=eq.%d" % (rid, f["path"], f["rev"]),
+             {"content": f["content"] + "print('b')\n", "rev": f["rev"] + 1}, prefer="return=representation")
+stale = A._http("PATCH", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&rev=eq.%d" % (rid, f["path"], f["rev"]),
+                {"content": "x", "rev": f["rev"] + 1}, prefer="return=representation")
+print("write ok", bool(ok), "stale write blocked", stale == [])
+assert ok and stale == []
+print("members", A.room_members(rid))
+# outsider can't read the room
+C = g["Cloud"](dummy); C._save = lambda: None
+C.sign_up("legendci.%sc@gmail.com" % tag, "Ci-pass-%s3" % tag, "ci_%sc" % tag)
+leak = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&select=content" % rid)
+print("outsider sees", leak); assert leak == []
+try:
+    C.invite(rid, C.uid); print("SELF-INVITE ALLOWED (bad)"); sys.exit(1)
+except g["CloudError"] as e:
+    print("outsider invite blocked:", str(e)[:60])
+# sync
+os.makedirs(g["CLOUD_DIR"], exist_ok=True)
+open(os.path.join(g["CLOUD_DIR"], "hello.py"), "w").write("print('synced')\n")
+print("pushed", A.push({"cfg": {"theme": "Midnight"}, "academy": {}}))
+os.remove(os.path.join(g["CLOUD_DIR"], "hello.py")); A.s["sent"] = {}
+got = A.pull(); print("pulled", got["files"], got["data"]); assert got["files"] == 1 and got["data"]["cfg"]["theme"] == "Midnight"
+A.leave_room(rid, True); assert B.rooms() == []
+print("CLOUD CI PASSED")

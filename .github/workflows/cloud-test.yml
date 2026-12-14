@@ -1,0 +1,13 @@
+name: Cloud test
+on:
+  workflow_dispatch:
+jobs:
+  cloud:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get install -y python3-tk >/dev/null 2>&1 || true
+      - run: python tests/cloud_ci.py tests/legend_code_main.py
