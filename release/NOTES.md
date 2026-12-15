@@ -1,9 +1,11 @@
-## Legend Code 3.0.41 — The Big Update, part 2 (التحديث الكبير - الجزء 2)
+## Legend Code 3.0.42 — The Big Update, part 3 (التحديث الكبير - الجزء 3)
 
-- Community: chat, publish and play games made in Legend Engine, share themes (File > Community).
-- Daily challenge with automatic checking (Python or C++) and a day streak.
-- Theme editor: build your own theme and share it.
-- Code rooms: see where each friend is typing, with their name.
-- Git and GitHub without the terminal: commit, push, pull, clone, connect to GitHub (Tools > Source control).
+- Classroom: teachers create a class with a join code; students join and write in their own file; the teacher watches every student's code live and can edit with them.
+- Room codes and locked rooms.
+- Python debugger: breakpoints (click left of a line number or F9), F6 to debug, step over/into/out, live variables.
+- Smarter autocomplete with a short explanation of each suggestion.
+- Split editor (Ctrl+\), custom keyboard shortcuts, Spanish and French interface.
+- Admin: Chat page to moderate the community; delete buttons show for the admin in the chat.
+- Fixes: a quick tab switch no longer leaves a coloured curtain over an editor; C++ shows correctly in Arabic text.
 
 Tested by Rayan X · By حسان / MATRIX

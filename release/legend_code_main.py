@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 41                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 42                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -139,7 +139,12 @@ def tr(text):
     """Translate a UI string (identity in English or when no translation exists)."""
     if _LANG[0] == "en" or not isinstance(text, str):
         return text
-    return STR_AR.get(text, text)
+    if _LANG[0] == "es":
+        return STR_ES.get(text, text)
+    if _LANG[0] == "fr":
+        return STR_FR.get(text, text)
+    t = STR_AR.get(text, text)
+    return t.replace("C++", "C++\u200e") if "C++" in t else t
 
 
 def ease_out(p):
@@ -1131,7 +1136,7 @@ def sanitize_config(cfg):
     for k, v in DEFAULTS.items():
         if isinstance(v, bool):
             cfg[k] = bool(cfg.get(k, v))
-    for k, opts in (("ui_lang", ("en", "ar")), ("new_lang", ("python", "cpp", "c")), ("cursor_style", ("line", "thick", "block")), ("shape", ("sharp", "soft", "round", "squircle", "pill")), ("anim_level", ("subtle", "smooth", "expressive")),
+    for k, opts in (("ui_lang", ("en", "ar", "es", "fr")), ("new_lang", ("python", "cpp", "c")), ("cursor_style", ("line", "thick", "block")), ("shape", ("sharp", "soft", "round", "squircle", "pill")), ("anim_level", ("subtle", "smooth", "expressive")),
                     ("startup", ("restore", "welcome", "new")), ("sidebar_view", ("explorer", "search", "run")),
                     ("panel_tab", ("Terminal", "Output", "Problems", "Debug Console"))):
         if cfg.get(k) not in opts:
@@ -3567,6 +3572,246 @@ def unpack_game(content, name):
 PEER_COLORS = ("#ff6b9a", "#4fc3ff", "#7ee081", "#ffb347", "#c792ea", "#5ad1e6")
 
 
+DBG_STUB = r'''
+import bdb, sys, json, socket, os
+port, target, bps = int(sys.argv[1]), os.path.abspath(sys.argv[2]), json.loads(sys.argv[3])
+sock = socket.create_connection(("127.0.0.1", port))
+chan = sock.makefile("rw", encoding="utf-8")
+
+
+def rep(v):
+    try:
+        r = repr(v)
+    except Exception:
+        r = "<?>"
+    return r if len(r) < 300 else r[:297] + "..."
+
+
+class D(bdb.Bdb):
+    first = True
+
+    def user_line(self, frame):
+        if os.path.abspath(frame.f_code.co_filename) != target:
+            return
+        if self.first:
+            self.first = False
+            if bps and frame.f_lineno not in bps:
+                self.set_continue()
+                return
+        stack = [(f.f_code.co_name, ln) for f, ln in self.get_stack(frame, None)[0] if os.path.abspath(f.f_code.co_filename) == target]
+        local = {k: rep(v) for k, v in list(frame.f_locals.items())[:80] if not k.startswith("__") and not callable(v) and type(v).__name__ != "module"}
+        glob = {} if frame.f_globals is frame.f_locals else {k: rep(v) for k, v in list(frame.f_globals.items())[:80]
+                                                             if not k.startswith("__") and not callable(v) and type(v).__name__ != "module"}
+        chan.write(json.dumps({"ev": "stop", "line": frame.f_lineno, "locals": local, "globals": glob, "stack": stack}) + "\n")
+        chan.flush()
+        cmd = (chan.readline() or "q").strip()
+        if cmd == "n":
+            self.set_next(frame)
+        elif cmd == "s":
+            self.set_step()
+        elif cmd == "r":
+            self.set_return(frame)
+        elif cmd == "q":
+            self.set_quit()
+        else:
+            self.set_continue()
+
+
+d = D()
+for ln in bps:
+    d.set_break(target, ln)
+sys.argv = [target] + sys.argv[4:]
+sys.path.insert(0, os.path.dirname(target))
+g = {"__name__": "__main__", "__file__": target, "__builtins__": __builtins__}
+try:
+    with open(target, encoding="utf-8") as f:
+        code = compile(f.read(), target, "exec")
+    d.run(code, g)
+except bdb.BdbQuit:
+    pass
+finally:
+    try:
+        chan.write('{"ev": "end"}\n')
+        chan.flush()
+    except Exception:
+        pass
+'''
+
+KEYWORD_DOCS = {
+    "if": ("Runs the block only when the condition is true.", "ينفّذ الكتلة إذا الشرط صحيح بس."),
+    "elif": ("Another condition, checked when the ones above were false.", "شرط ثاني يُفحص إذا اللي فوقه كانت خطأ."),
+    "else": ("Runs when no condition above was true.", "ينفّذ إذا ولا شرط فوق كان صحيح."),
+    "for": ("Repeats the block for every item: for x in items:", "يكرر الكتلة لكل عنصر: for x in items:"),
+    "while": ("Repeats while the condition stays true.", "يكرر دام الشرط صحيح."),
+    "def": ("Defines a function: def name(params):", "يعرّف دالة: def name(params):"),
+    "return": ("Ends the function and gives back a value.", "ينهي الدالة ويرجّع قيمة."),
+    "class": ("Defines a class - a blueprint for objects.", "يعرّف كلاس - قالب للكائنات."),
+    "import": ("Loads a module so you can use it.", "يستدعي مكتبة عشان تستخدمها."),
+    "from": ("from module import name - takes one thing from a module.", "from module import name - ياخذ شي واحد من مكتبة."),
+    "try": ("Tries code; errors jump to except instead of crashing.", "يجرب الكود؛ الأخطاء تروح لـ except بدل ما يطيح."),
+    "except": ("Handles an error raised in try.", "يتعامل مع الخطأ اللي صار في try."),
+    "break": ("Leaves the loop right now.", "يطلع من الحلقة الحين."),
+    "continue": ("Skips to the next turn of the loop.", "يتخطى للفة الجاية من الحلقة."),
+    "lambda": ("A tiny one-line function: lambda x: x * 2", "دالة صغيرة بسطر: lambda x: x * 2"),
+    "with": ("Opens something and closes it by itself: with open(f) as x:", "يفتح شي ويقفله لحاله: with open(f) as x:"),
+    "pass": ("Does nothing - a placeholder.", "ما يسوي شي - مكان فاضي مؤقت."),
+    "in": ("Checks membership or loops over items.", "يفحص إذا العنصر موجود، أو يلف على العناصر."),
+    "not": ("Reverses True/False.", "يعكس True و False."),
+    "and": ("True only when both sides are true.", "صحيح إذا الطرفين صحيحين."),
+    "or": ("True when either side is true.", "صحيح إذا واحد منهم صحيح."),
+    "None": ("Means 'no value'.", "يعني 'ما فيه قيمة'."),
+    "True": ("The boolean yes.", "القيمة المنطقية صح."),
+    "False": ("The boolean no.", "القيمة المنطقية خطأ."),
+    "global": ("Lets a function change a variable outside it.", "يخلي الدالة تغيّر متغير برّاها."),
+    "yield": ("Gives back values one at a time (a generator).", "يرجّع قيم وحدة وحدة (generator)."),
+    "assert": ("Stops with an error if the condition is false.", "يوقف بخطأ إذا الشرط خطأ."),
+}
+CPP_DOCS = {
+    "cout": ("Prints to the screen: cout << x << endl;", "يطبع على الشاشة: cout << x << endl;"),
+    "cin": ("Reads input: cin >> x;", "يقرا الإدخال: cin >> x;"),
+    "endl": ("Ends the line (and flushes output).", "ينهي السطر."),
+    "vector": ("A list that grows: vector<int> v; v.push_back(3);", "قائمة تكبر: vector<int> v; v.push_back(3);"),
+    "string": ("Text: string s = \"hi\";", "نص: string s = \"hi\";"),
+    "push_back": ("Adds an item at the end of a vector.", "يضيف عنصر آخر الـ vector."),
+    "size": ("How many items there are.", "كم عنصر موجود."),
+    "sort": ("Sorts a range: sort(v.begin(), v.end());", "يرتب: sort(v.begin(), v.end());"),
+    "map": ("Key -> value table: map<string,int> m;", "جدول مفتاح -> قيمة: map<string,int> m;"),
+    "getline": ("Reads a whole line: getline(cin, s);", "يقرا سطر كامل: getline(cin, s);"),
+    "int": ("Whole number type.", "نوع الرقم الصحيح."),
+    "double": ("Decimal number type.", "نوع الرقم العشري."),
+    "bool": ("true / false type.", "نوع صح أو خطأ."),
+    "for": ("for (int i = 0; i < n; i++) { ... } repeats n times.", "for (int i = 0; i < n; i++) { ... } يكرر n مرات."),
+    "while": ("Repeats while the condition is true.", "يكرر دام الشرط صحيح."),
+    "if": ("Runs the block only if the condition is true.", "ينفّذ الكتلة إذا الشرط صحيح."),
+    "return": ("Ends the function and returns a value.", "ينهي الدالة ويرجّع قيمة."),
+    "struct": ("Groups variables into one type.", "يجمع متغيرات في نوع واحد."),
+    "class": ("A type with data and functions.", "نوع فيه بيانات ودوال."),
+    "max": ("The bigger of two values.", "الأكبر من قيمتين."),
+    "min": ("The smaller of two values.", "الأصغر من قيمتين."),
+    "abs": ("Absolute value.", "القيمة المطلقة."),
+    "swap": ("Swaps two variables.", "يبدّل متغيرين."),
+}
+
+
+def completion_doc(ed, name, kind):
+    """One or two lines that explain a completion item: signature + first line of its docs."""
+    lang = ed.lang
+    if lang in ("cpp", "c"):
+        d = CPP_DOCS.get(name)
+        return _A(*d) if d else ""
+    if kind == "k":
+        d = KEYWORD_DOCS.get(name)
+        return _A(*d) if d else ""
+    try:
+        line = ed.text.get("insert linestart", "insert")
+    except tk.TclError:
+        line = ""
+    obj = None
+    m = re.search(r"([A-Za-z_][\w.]*)\.\w*$", line)
+    try:
+        if m:
+            chain = m.group(1)
+            imps = py_imports(ed.get_text())
+            root = chain.split(".")[0]
+            if root in imps:
+                obj = resolve_dotted(imps[root] + chain[len(root):] + "." + name)
+            elif root in ("str", "list", "dict", "set", "tuple", "int", "float"):
+                obj = getattr(getattr(builtins, root), name, None)
+        elif kind in ("b", "t"):
+            obj = getattr(builtins, name, None)
+    except Exception:
+        obj = None
+    if obj is not None:
+        import inspect
+        sig = ""
+        try:
+            sig = name + str(inspect.signature(obj))
+        except (TypeError, ValueError):
+            sig = name + "(…)" if callable(obj) else name
+        doc = (inspect.getdoc(obj) or "").strip().split("\n")[0]
+        return (sig + ("\n" + doc if doc else ""))[:260]
+    try:                                                    # a function or class defined in this file
+        mm = re.search(r"^[ \t]*(def|class)[ \t]+%s\b([^\n:]*):[ \t]*\n(?:[ \t]*(?:\"\"\"|''')(.*?)(?:\"\"\"|'''|\n))?" % re.escape(name),
+                       ed.get_text(), re.M | re.S)
+        if mm:
+            return ("%s %s%s" % (mm.group(1), name, mm.group(2)) + ("\n" + mm.group(3).strip() if mm.group(3) else ""))[:260]
+    except re.error:
+        pass
+    return ""
+
+
+def lc_tree_style(th):
+    """Dark/light-aware look for ttk.Treeview (the default one is a white box)."""
+    st = ttk.Style()
+    panel = th.get("panel", th["bg"])
+    try:
+        st.configure("LC.Treeview", background=panel, fieldbackground=panel, foreground=th["fg"], rowheight=24, borderwidth=0)
+        st.map("LC.Treeview", background=[("selected", mix(panel, th["accent"], .35))], foreground=[("selected", th["fg"])])
+        st.configure("LC.Treeview.Heading", background=th.get("panel2", panel), foreground=th.get("muted", th["fg"]), relief="flat")
+    except tk.TclError:
+        pass
+    return "LC.Treeview"
+
+
+def make_join_code():
+    alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    return "".join(random.choice(alphabet) for _ in range(6))
+
+
+STR_ES = {
+    "File": "Archivo", "Edit": "Editar", "View": "Ver", "Run": "Ejecutar", "AI": "IA", "Help": "Ayuda", "Tools": "Herramientas", "Build": "Compilar",
+    "Stop": "Detener", "Ask AI": "Preguntar a la IA", "Settings": "Ajustes", "Home": "Inicio", "Game Engine": "Motor de juegos",
+    "New Python File": "Nuevo archivo Python", "New C++ File": "Nuevo archivo C++", "New C File": "Nuevo archivo C", "Open File…": "Abrir archivo…",
+    "Open Folder…": "Abrir carpeta…", "Open Recent…": "Abrir reciente…", "Save": "Guardar", "Save As…": "Guardar como…", "Save All": "Guardar todo",
+    "Close Tab": "Cerrar pestaña", "Exit": "Salir", "Undo": "Deshacer", "Redo": "Rehacer", "Cut": "Cortar", "Copy": "Copiar", "Paste": "Pegar",
+    "Select All": "Seleccionar todo", "Find…": "Buscar…", "Replace…": "Reemplazar…", "Go to Line…": "Ir a la línea…", "Toggle Comment": "Comentar",
+    "Format Document": "Formatear documento", "Toggle Sidebar": "Barra lateral", "Toggle Bottom Panel": "Panel inferior", "Full Screen": "Pantalla completa",
+    "Home Page": "Página de inicio", "Explorer": "Explorador", "Search in Files": "Buscar en archivos", "Theme…": "Tema…", "Zoom In": "Acercar",
+    "Zoom Out": "Alejar", "Reset Zoom": "Restablecer zoom", "Show Terminal": "Mostrar terminal", "Show Problems": "Mostrar problemas",
+    "Explain this code": "Explicar este código", "Fix errors": "Corregir errores", "Improve this code": "Mejorar este código",
+    "Keyboard Shortcuts": "Atajos de teclado", "Command Palette": "Paleta de comandos", "About Legend Code": "Acerca de Legend Code",
+    "Terminal": "Terminal", "Output": "Salida", "Problems": "Problemas", "Debug Console": "Consola de depuración", "Ready": "Listo",
+    "Running…": "Ejecutando…", "Finished": "Terminado", "General": "General", "Appearance": "Apariencia", "Editor": "Editor", "Advanced": "Avanzado",
+    "Language": "Idioma", "Interface language": "Idioma de la interfaz", "Theme": "Tema", "Font size": "Tamaño de letra", "Autosave": "Guardado automático",
+    "Account & friends": "Cuenta y amigos", "Code rooms": "Salas de código", "Community": "Comunidad", "Daily challenge": "Reto diario",
+    "Theme editor": "Editor de temas", "Source control (Git)": "Control de versiones (Git)", "File history…": "Historial del archivo…",
+    "Restart Legend Code": "Reiniciar Legend Code", "Legend Academy": "Academia Legend", "Classroom": "Aula", "Debug": "Depurar",
+    "Split editor": "Dividir editor", "Toggle breakpoint": "Punto de interrupción", "Admin panel": "Panel de administración",
+    "Live preview (HTML / Markdown)": "Vista previa (HTML / Markdown)", "Take the tour again": "Repetir el recorrido",
+    "Recent files": "Archivos recientes", "Recent projects": "Proyectos recientes", "Open": "Abrir", "Close": "Cerrar", "Delete": "Eliminar",
+    "Rename": "Renombrar", "Cancel": "Cancelar", "Create": "Crear", "Send": "Enviar", "Clear": "Limpiar", "Search": "Buscar",
+    "New file": "Nuevo archivo", "New folder": "Nueva carpeta", "Open folder": "Abrir carpeta", "Run current file": "Ejecutar archivo actual",
+    "Code. Build. Create.": "Programa. Construye. Crea.", "Assistant": "Asistente", "Play": "Jugar", "Back to code": "Volver al código",
+    "Automatic updates": "Actualizaciones automáticas", "Beta updates": "Versiones beta", "Live error checking": "Errores en vivo",
+}
+STR_FR = {
+    "File": "Fichier", "Edit": "Édition", "View": "Affichage", "Run": "Exécuter", "AI": "IA", "Help": "Aide", "Tools": "Outils", "Build": "Compiler",
+    "Stop": "Arrêter", "Ask AI": "Demander à l'IA", "Settings": "Paramètres", "Home": "Accueil", "Game Engine": "Moteur de jeu",
+    "New Python File": "Nouveau fichier Python", "New C++ File": "Nouveau fichier C++", "New C File": "Nouveau fichier C", "Open File…": "Ouvrir un fichier…",
+    "Open Folder…": "Ouvrir un dossier…", "Open Recent…": "Ouvrir récent…", "Save": "Enregistrer", "Save As…": "Enregistrer sous…", "Save All": "Tout enregistrer",
+    "Close Tab": "Fermer l'onglet", "Exit": "Quitter", "Undo": "Annuler", "Redo": "Rétablir", "Cut": "Couper", "Copy": "Copier", "Paste": "Coller",
+    "Select All": "Tout sélectionner", "Find…": "Rechercher…", "Replace…": "Remplacer…", "Go to Line…": "Aller à la ligne…", "Toggle Comment": "Commenter",
+    "Format Document": "Formater le document", "Toggle Sidebar": "Barre latérale", "Toggle Bottom Panel": "Panneau inférieur", "Full Screen": "Plein écran",
+    "Home Page": "Page d'accueil", "Explorer": "Explorateur", "Search in Files": "Rechercher dans les fichiers", "Theme…": "Thème…", "Zoom In": "Zoom avant",
+    "Zoom Out": "Zoom arrière", "Reset Zoom": "Zoom par défaut", "Show Terminal": "Afficher le terminal", "Show Problems": "Afficher les problèmes",
+    "Explain this code": "Expliquer ce code", "Fix errors": "Corriger les erreurs", "Improve this code": "Améliorer ce code",
+    "Keyboard Shortcuts": "Raccourcis clavier", "Command Palette": "Palette de commandes", "About Legend Code": "À propos de Legend Code",
+    "Terminal": "Terminal", "Output": "Sortie", "Problems": "Problèmes", "Debug Console": "Console de débogage", "Ready": "Prêt",
+    "Running…": "Exécution…", "Finished": "Terminé", "General": "Général", "Appearance": "Apparence", "Editor": "Éditeur", "Advanced": "Avancé",
+    "Language": "Langue", "Interface language": "Langue de l'interface", "Theme": "Thème", "Font size": "Taille du texte", "Autosave": "Enregistrement auto",
+    "Account & friends": "Compte et amis", "Code rooms": "Salles de code", "Community": "Communauté", "Daily challenge": "Défi du jour",
+    "Theme editor": "Éditeur de thèmes", "Source control (Git)": "Contrôle de version (Git)", "File history…": "Historique du fichier…",
+    "Restart Legend Code": "Redémarrer Legend Code", "Legend Academy": "Académie Legend", "Classroom": "Classe", "Debug": "Déboguer",
+    "Split editor": "Diviser l'éditeur", "Toggle breakpoint": "Point d'arrêt", "Admin panel": "Panneau d'administration",
+    "Live preview (HTML / Markdown)": "Aperçu en direct (HTML / Markdown)", "Take the tour again": "Refaire la visite",
+    "Recent files": "Fichiers récents", "Recent projects": "Projets récents", "Open": "Ouvrir", "Close": "Fermer", "Delete": "Supprimer",
+    "Rename": "Renommer", "Cancel": "Annuler", "Create": "Créer", "Send": "Envoyer", "Clear": "Effacer", "Search": "Rechercher",
+    "New file": "Nouveau fichier", "New folder": "Nouveau dossier", "Open folder": "Ouvrir un dossier", "Run current file": "Exécuter le fichier",
+    "Code. Build. Create.": "Code. Construis. Crée.", "Assistant": "Assistant", "Play": "Jouer", "Back to code": "Retour au code",
+    "Automatic updates": "Mises à jour automatiques", "Beta updates": "Versions bêta", "Live error checking": "Erreurs en direct",
+}
+
+
 def pane_shown(paned, w):
     """panes() gives Tcl objects (not str) on some Tk builds, so compare names as strings."""
     try:
@@ -4608,8 +4853,26 @@ class Completion:
             lb.itemconfigure(i, foreground=colors.get(kind, th["fg"]))
         lb.selection_set(0)
         lb.bind("<Double-Button-1>", lambda e: self.accept())
+        self.doc = tk.Label(w, bg=th["panel"], fg=th["muted"], justify="left", anchor="w", font=self.ed.app.ui_font,
+                            wraplength=max(260, (width + 14) * 8), padx=8, pady=4)
         self.win, self.lb, self.items, self.prefix = w, lb, items, prefix
+        self._show_doc(0)
         t.after_idle(t.focus_set)
+
+    def _show_doc(self, i):
+        """Smarter completion: a short explanation of the highlighted item (signature + first line of its docs)."""
+        if self.win is None or not self.items:
+            return
+        try:
+            name, kind = self.items[i]
+            txt = completion_doc(self.ed, name, kind)
+        except Exception:
+            txt = ""
+        if txt:
+            self.doc.configure(text=visual(txt))
+            self.doc.pack(fill="x", padx=1, pady=(0, 1))
+        else:
+            self.doc.pack_forget()
 
     def move(self, d):
         if not self.lb:
@@ -4619,6 +4882,7 @@ class Completion:
         self.lb.selection_clear(0, "end")
         self.lb.selection_set(i)
         self.lb.see(i)
+        self._show_doc(i)
 
     def accept(self):
         if not self.lb:
@@ -4725,7 +4989,7 @@ class Editor(tk.Frame):
     def title(self):
         rm = getattr(self, "room", None)
         if rm is not None:
-            return "%s · %s" % (rm.name, rm.path)
+            return "%s · %s" % (rm.name, getattr(rm, "label", None) or rm.path)
         if self.path:
             return os.path.basename(self.path)
         return "untitled-%d%s" % (self.untitled_n or 1, LANG_EXT.get(self.lang, ".txt"))
@@ -4863,6 +5127,7 @@ class Editor(tk.Frame):
         c.delete("all")
         cur = int(t.index("insert").split(".")[0])
         starts = set(self._fold_starts())
+        bps = set(self.breakpoints()) if getattr(self, "_bps", None) else set()
         height = max(t.winfo_height(), 1)
         y, prev, guard = 0, -1, 0
         while y < height and guard < 600:
@@ -4880,7 +5145,11 @@ class Editor(tk.Frame):
                 ty = d[1]
                 col = th["ln_cur"] if ln == cur else th["ln_fg"]
                 c.create_text(w - 26, ty + 1, anchor="ne", text=str(ln), fill=col, font=self.app.font)
-                if ln == self.syn_line:
+                if ln == getattr(self, "dbg_line", None):
+                    c.create_polygon(4, ty + 4, 13, ty + 9, 4, ty + 14, fill=th["yellow"], outline="")
+                elif ln in bps:
+                    c.create_oval(5, ty + 4, 15, ty + 14, fill="#e5484d", outline="")
+                elif ln == self.syn_line:
                     c.create_oval(8, ty + 5, 16, ty + 13, fill=th["red"], outline="")
                 elif ln in self.run_errs:
                     c.create_oval(8, ty + 5, 16, ty + 13, fill=th["yellow"], outline="")
@@ -5498,6 +5767,34 @@ class Editor(tk.Frame):
             self._unfold(n)
         self.schedule_ln()
 
+    def breakpoints(self):
+        out = set()
+        for m in list(getattr(self, "_bps", set())):
+            try:
+                out.add(int(self.text.index(m).split(".")[0]))
+            except tk.TclError:
+                self._bps.discard(m)
+        return sorted(out)
+
+    def toggle_breakpoint(self, ln=None):
+        if ln is None:
+            ln = int(self.text.index("insert").split(".")[0])
+        self.__dict__.setdefault("_bps", set())
+        for m in list(self._bps):
+            try:
+                if int(self.text.index(m).split(".")[0]) == ln:
+                    self.text.mark_unset(m)
+                    self._bps.discard(m)
+                    self.redraw_ln()
+                    return
+            except tk.TclError:
+                self._bps.discard(m)
+        name = "bp%d_%d" % (ln, int(time.time() * 1000) % 100000)
+        self.text.mark_set(name, "%d.0" % ln)
+        self.text.mark_gravity(name, "left")
+        self._bps.add(name)
+        self.redraw_ln()
+
     def _gutter_click(self, e):
         t = self.text
         try:
@@ -5505,6 +5802,9 @@ class Editor(tk.Frame):
         except tk.TclError:
             return
         if e.x >= int(self.ln.cget("width")) - 24 and self.toggle_fold(ln):
+            return
+        if e.x < 22:                                           # the left edge of the gutter toggles a breakpoint
+            self.toggle_breakpoint(ln)
             return
         t.tag_remove("sel", "1.0", "end")
         t.tag_add("sel", "%d.0" % ln, "%d.0" % (ln + 1))
@@ -7946,6 +8246,7 @@ ACADEMY_TOPICS = {
             "Structs", "Maps", "Prime numbers", "Classes", "Binary search"],
 }
 STR_AR.update({
+    "Classroom": "الفصل", "Debug": "تنقيح (Debug)", "Toggle breakpoint": "نقطة توقف", "Split editor": "تقسيم الشاشة", "Custom shortcuts": "تخصيص الاختصارات",
     "Community": "المجتمع", "Daily challenge": "التحدي اليومي", "Theme editor": "محرر الثيمات", "Source control (Git)": "التحكم بالنسخ (Git)",
     "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "File history…": "سجل النسخ…", "Restart Legend Code": "إعادة تشغيل البرنامج",
     "Live preview (HTML / Markdown)": "معاينة مباشرة (HTML / Markdown)", "Take the tour again": "الجولة التعريفية",
@@ -8001,7 +8302,7 @@ def log_crash(where):
 
 
 def _A(en, ar):
-    return ar if _LANG[0] == "ar" else en
+    return ar.replace("C++", "C++\u200e") if _LANG[0] == "ar" else en
 
 
 ACADEMY_ROUND_TIPS = (
@@ -10921,11 +11222,18 @@ class Cloud:
 
     # ---- rooms ----
     def rooms(self):
-        own = self._http("GET", "/rest/v1/rooms?owner=eq.%s&select=id,name,owner,created_at" % self.uid) or []
-        mem = self._http("GET", "/rest/v1/room_members?user_id=eq.%s&select=room_id,accepted,invited_by,rooms(id,name,owner)" % self.uid) or []
+        try:
+            own = self._http("GET", "/rest/v1/rooms?owner=eq.%s&select=id,name,owner,created_at,kind,join_code,locked" % self.uid) or []
+            mem = self._http("GET", "/rest/v1/room_members?user_id=eq.%s&select=room_id,accepted,invited_by,rooms(id,name,owner,kind)" % self.uid) or []
+        except CloudError as e:                         # server not upgraded yet (no codes / classes): plain rooms
+            if "column" not in str(e).lower() and "kind" not in str(e).lower():
+                raise
+            own = self._http("GET", "/rest/v1/rooms?owner=eq.%s&select=id,name,owner,created_at" % self.uid) or []
+            mem = self._http("GET", "/rest/v1/room_members?user_id=eq.%s&select=room_id,accepted,invited_by,rooms(id,name,owner)" % self.uid) or []
         out, seen = [], set()
         for r in own:
-            out.append(dict(id=r["id"], name=r["name"], owner=True, accepted=True))
+            out.append(dict(id=r["id"], name=r["name"], owner=True, accepted=True, kind=r.get("kind") or "room", join_code=r.get("join_code"),
+                            locked=r.get("locked")))
             seen.add(r["id"])
         inviters = {m.get("invited_by") for m in mem if not m.get("accepted")} - {None}
         names = {}
@@ -10935,14 +11243,28 @@ class Cloud:
         for m in mem:
             r = m.get("rooms") or {}
             if r.get("id") and r["id"] not in seen:
-                out.append(dict(id=r["id"], name=r.get("name", "?"), owner=False, accepted=m.get("accepted"),
+                out.append(dict(id=r["id"], name=r.get("name", "?"), owner=False, accepted=m.get("accepted"), kind=r.get("kind") or "room",
                                 inviter=names.get(m.get("invited_by"), "")))
         return out
 
-    def create_room(self, name, lang):
-        r = self._http("POST", "/rest/v1/rooms", {"owner": self.uid, "name": name[:60]}, prefer="return=representation")
+    def create_room(self, name, lang, kind="room"):
+        r = None
+        for _ in range(5):
+            try:
+                r = self._http("POST", "/rest/v1/rooms", {"owner": self.uid, "name": name[:60], "kind": kind, "join_code": make_join_code()},
+                               prefer="return=representation")
+                break
+            except CloudError as e:
+                low = str(e).lower()
+                if ("column" in low or "kind" in low or "join_code" in low) and kind == "room":
+                    r = self._http("POST", "/rest/v1/rooms", {"owner": self.uid, "name": name[:60]}, prefer="return=representation")
+                    break
+                if "column" in low or "join_code" in low:
+                    raise CloudError(_A("Classes aren't switched on on the server yet", "الفصول ما تفعّلت على السيرفر للحين"))
+                if "duplicate" not in low:
+                    raise
         rid = r[0]["id"]
-        path = "main.cpp" if lang == "cpp" else "main.py"
+        path = ("task" if kind == "class" else "main") + (".cpp" if lang == "cpp" else ".py")
         start = ('#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello from %s" << endl;\n    return 0;\n}\n' % name
                  if lang == "cpp" else 'print("Hello from %s")\n' % name.replace('"', "'"))
         self._http("POST", "/rest/v1/room_files", {"room_id": rid, "path": path, "content": start, "rev": 0, "updated_by": self.uid})
@@ -11184,16 +11506,17 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Community: chat with everyone, play games other people made and publish yours, share themes (File > Community).",
-     "المجتمع: دردش مع الكل، العب ألعاب سواها غيرك وانشر لعبتك، وشارك الثيمات (File ← المجتمع)."),
-    ("Daily challenge: a small coding problem every day with automatic checking, in Python or C++ - keep your streak going.",
-     "التحدي اليومي: مسألة برمجة صغيرة كل يوم وتنفحص تلقائياً، بـ Python أو C++ - وحافظ على سلسلتك."),
-    ("Theme editor: make your own theme, colour by colour, and share it (Tools > Theme editor).",
-     "محرر الثيمات: سوّ ثيمك لون لون وشاركه (Tools ← محرر الثيمات)."),
-    ("Code rooms show where each friend is typing, with their name, and who's in the room.",
-     "غرف الكود صارت تبين وين يكتب كل صديق باسمه، ومين موجود في الغرفة."),
-    ("Git and GitHub: commit, push, pull, clone and connect to GitHub without the terminal (Tools > Source control).",
-     "Git و GitHub: احفظ التعديلات وارفعها واسحبها وانسخ مستودعات واربط مع GitHub بدون ترمنال (Tools ← التحكم بالنسخ)."),
+    ("Classroom: a teacher makes a class and shares its code; students join with the code and write in their own file. "
+     "The teacher sees every student's code live and can edit it with them (Tools > Classroom).",
+     "الفصل: الأستاذ يسوي فصل ويعطي الطلاب الكود، والطالب ينضم بالكود ويكتب في ملفه. والأستاذ يشوف كود كل طالب مباشرة ويقدر يعدل معه (Tools ← الفصل)."),
+    ("Room codes and locked rooms: every room has a code to join, and its owner can lock it so no one new gets in.",
+     "أكواد الغرف والغرف المقفلة: كل غرفة لها كود للانضمام، وصاحبها يقدر يقفلها عشان ما يدخل أحد جديد."),
+    ("Debugger for Python: click left of a line number for a breakpoint, press F6, then step line by line and watch the variables.",
+     "المنقّح لبايثون: اضغط يسار رقم السطر عشان تحط نقطة توقف، واضغط F6، وامشِ سطر سطر وشوف قيم المتغيرات."),
+    ("Smarter autocomplete: each suggestion explains itself - what it does and how to call it.",
+     "إكمال تلقائي أذكى: كل اقتراح يشرح نفسه - وش يسوي وكيف تستخدمه."),
+    ("Split editor (Ctrl+\\), your own keyboard shortcuts (Tools > Custom shortcuts), and the interface in Spanish and French.",
+     "تقسيم الشاشة (Ctrl+\\)، واختصاراتك الخاصة (Tools ← تخصيص الاختصارات)، والواجهة بالإسبانية والفرنسية."),
 )
 
 
@@ -11269,6 +11592,10 @@ class AppCloudMixin:
         if new_user:
             self.cfg["whatsnew_seen"] = APP_BUILD                  # a first start shows the tour, not the news
         self.root.after(9000, self._send_crash_reports)
+        self.root.bind_all("<F6>", lambda e: (self.debug_current(), "break")[1])
+        self.root.bind_all("<F9>", lambda e: (self.cur and self.cur.toggle_breakpoint(), "break")[1])
+        self.root.bind_all("<Control-backslash>", lambda e: (self.toggle_split(), "break")[1])
+        self.root.after(500, self._apply_keymap)
         self.root.after(12000, self._daily_nudge)
         if new_user and not os.environ.get("LEGEND_SHOTS"):
             self.root.after(3400, self.start_tour)
@@ -11306,7 +11633,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - part 2", "التحديث الكبير - الجزء 2")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - part 3", "التحديث الكبير - الجزء 3")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
@@ -11858,7 +12185,19 @@ class AppCloudMixin:
         body.pack(fill="both", expand=True)
         tb = {}
         names = {}
-        admin = bool(C.s.get("admin"))
+        adm = {"v": bool(C.s.get("admin"))}
+
+        def got_admin(v):
+            C.s["admin"] = bool(v)
+            if bool(v) != adm["v"]:
+                adm["v"] = bool(v)
+                try:
+                    if w.winfo_exists() and st_tab.get("k") == "chat":
+                        chat()
+                except NameError:
+                    pass
+        C.call(lambda: C._http("POST", "/rest/v1/rpc/is_admin", {}), got_admin, lambda m: None)
+        st_tab = {}
 
         def who(uids, then):
             need = [u for u in set(uids) if u not in names]
@@ -11902,8 +12241,9 @@ class AppCloudMixin:
                     tag = ("right",) if ar else ()
                     t.insert("end", "@%s" % names.get(m["user_id"], "?"), ("me" if mine else "name",) + tag)
                     t.insert("end", "   " + (m.get("created_at") or "")[11:16], ("time",) + tag)
-                    if mine or admin:
-                        b = tk.Label(t, text=" ✕ ", bg=th.get("panel", bg), fg=th.get("muted", th["fg"]), cursor="hand2", font=(fam, fs(9)))
+                    if mine or adm["v"]:
+                        b = tk.Label(t, text=" ✕ " + (_A("delete", "حذف") if adm["v"] and not mine else ""), bg=th.get("panel", bg),
+                                     fg=th.get("red", "#ff6b7f"), cursor="hand2", font=(fam, fs(9)))
                         b.bind("<Button-1>", lambda ev, i=m["id"]: delete(i))
                         t.window_create("end", window=b)
                     t.insert("end", "\n" + visual(m["body"]) + "\n", tag)
@@ -11982,7 +12322,7 @@ class AppCloudMixin:
                     sub = "@%s  ·  %s %d  ·  %s" % (names.get(p["user_id"], "?"), _A("downloads", "تحميل"), p.get("downloads", 0), (p.get("created_at") or "")[:10])
                     r = self._acct_row(inner, p["title"], (p.get("description") or "")[:140] + ("\n" if p.get("description") else "") + sub)
                     self._acct_btn(r, _A("Play", "العب") if kind == "game" else _A("Use", "استخدم"), lambda p=p: get(p), "primary")
-                    if p["user_id"] == C.uid or admin:
+                    if p["user_id"] == C.uid or adm["v"]:
                         self._acct_btn(r, _A("Delete", "حذف"), lambda p=p: C.call(lambda: C._http("DELETE", "/rest/v1/community_posts?id=eq.%d" % p["id"]),
                                                                                 lambda x: posts(kind), lambda m: self.toast(m, "error")))
 
@@ -12022,6 +12362,7 @@ class AppCloudMixin:
                  ("theme", _A("Themes", "الثيمات"), lambda: posts("theme")))
 
         def show(k):
+            st_tab["k"] = k
             for kk, b in tb.items():
                 b.kind = "primary" if kk == k else "outline"
                 try:
@@ -12390,6 +12731,560 @@ class AppCloudMixin:
         msg.bind("<Return>", lambda e: commit())
         refresh()
 
+    # ---- Python debugger ----
+    def debug_current(self):
+        ed = self.cur
+        if not ed or self.home_visible:
+            return self.toast(tr("Open a file first"), "warn")
+        if ed.lang != "python":
+            return self.toast(_A("The debugger works with Python files for now", "المنقّح يشتغل مع ملفات بايثون حالياً"), "info", 3500)
+        src = self._prepare_source(ed)
+        if not src:
+            return
+        import socket
+        import tempfile
+        stub = os.path.join(tempfile.gettempdir(), "legend_dbg_stub.py")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write(DBG_STUB)
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        srv.settimeout(20)
+        port = srv.getsockname()[1]
+        bps = ed.breakpoints()
+        dbg = self._dbg = {"ed": ed, "q": queue.Queue(), "conn": None, "win": None, "alive": True}
+
+        def accept():
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                dbg["q"].put({"ev": "end"})
+                return
+            finally:
+                srv.close()
+            dbg["conn"] = conn
+            f = conn.makefile("r", encoding="utf-8")
+            for line in f:
+                try:
+                    dbg["q"].put(json.loads(line))
+                except ValueError:
+                    pass
+            dbg["q"].put({"ev": "end"})
+        threading.Thread(target=accept, daemon=True).start()
+        py = find_python(self.cfg)
+        if self.cfg.get("clear_on_run", True):
+            self.bottom.term.clear()
+        self.show_panel(True, "Terminal")
+        self.bottom.term.append("▶ %s  [%s]\n" % (ed.title(), _A("debugging", "تنقيح")), "info")
+        self.last_run, self.build_only, self.run_started, self.phase = ed, False, False, "run"
+        self.set_state(_A("Debugging…", "ينقّح…"), "yellow")
+        self.run_btn.set_enabled(False)
+        self.stop_btn.set_enabled(True)
+        self._kick_poll()
+        self.runner.start([("run", [py, "-u", stub, str(port), src, json.dumps(bps)], os.path.dirname(os.path.abspath(src)))])
+        self._debug_window()
+        self.root.after(100, self._debug_pump)
+        if not bps:
+            self.toast(_A("No breakpoints: stopping at the first line. Click left of a line number to add one.",
+                          "ما فيه نقاط توقف: بيوقف عند أول سطر. اضغط يسار رقم السطر عشان تضيف نقطة."), "info", 5000)
+
+    def _debug_cmd(self, c):
+        dbg = getattr(self, "_dbg", None)
+        if not dbg or not dbg.get("conn"):
+            return
+        try:
+            dbg["conn"].sendall((c + "\n").encode())
+        except OSError:
+            pass
+        ed = dbg["ed"]
+        ed.dbg_line = None
+        ed.text.tag_remove("dbgline", "1.0", "end")
+        ed.redraw_ln()
+        if dbg.get("status"):
+            dbg["status"].configure(text=visual(_A("Running…", "يشتغل…")))
+
+    def _debug_pump(self):
+        dbg = getattr(self, "_dbg", None)
+        if not dbg or not dbg["alive"]:
+            return
+        try:
+            while True:
+                m = dbg["q"].get_nowait()
+                if m.get("ev") == "stop":
+                    self._debug_show(m)
+                elif m.get("ev") == "end":
+                    self._debug_end()
+                    return
+        except queue.Empty:
+            pass
+        self.root.after(80, self._debug_pump)
+
+    def _debug_show(self, m):
+        dbg = self._dbg
+        ed = dbg["ed"]
+        if ed is not self.cur and ed in self.editors:
+            self.switch_to(ed)
+        ln = int(m["line"])
+        ed.dbg_line = ln
+        t = ed.text
+        t.tag_configure("dbgline", background=mix(self.theme["bg"], self.theme["yellow"], .22))
+        t.tag_remove("dbgline", "1.0", "end")
+        t.tag_add("dbgline", "%d.0" % ln, "%d.0" % (ln + 1))
+        t.see("%d.0" % ln)
+        ed.redraw_ln()
+        tree = dbg.get("tree")
+        if tree is not None and tree.winfo_exists():
+            tree.delete(*tree.get_children())
+            for title, d in ((_A("Local variables", "المتغيرات المحلية"), m.get("locals") or {}), (_A("Global variables", "المتغيرات العامة"), m.get("globals") or {})):
+                if not d:
+                    continue
+                node = tree.insert("", "end", text=visual(title), values=("",), open=True)
+                for k, v in d.items():
+                    tree.insert(node, "end", text=k, values=(v,))
+        st = dbg.get("stack_l")
+        if st is not None and st.winfo_exists():
+            st.configure(text=" › ".join("%s:%d" % (n if n != "<module>" else "main", l) for n, l in m.get("stack") or []))
+        if dbg.get("status"):
+            dbg["status"].configure(text=visual(_A("Paused at line %d", "متوقف عند السطر %d") % ln))
+
+    def _debug_end(self):
+        dbg = getattr(self, "_dbg", None)
+        if not dbg:
+            return
+        dbg["alive"] = False
+        ed = dbg["ed"]
+        ed.dbg_line = None
+        try:
+            ed.text.tag_remove("dbgline", "1.0", "end")
+            ed.redraw_ln()
+        except tk.TclError:
+            pass
+        w = dbg.get("win")
+        try:
+            if w and w.winfo_exists():
+                w.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if dbg.get("conn"):
+                dbg["conn"].close()
+        except OSError:
+            pass
+        self._dbg = None
+
+    def _debug_window(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        dbg = self._dbg
+        w = tk.Toplevel(self.root)
+        dbg["win"] = w
+        w.title(_A("Debugger", "المنقّح"))
+        w.configure(bg=th["bg"], padx=12, pady=10)
+        try:
+            w.transient(self.root)
+        except tk.TclError:
+            pass
+        x = self.root.winfo_rootx() + self.root.winfo_width() - 420
+        w.geometry("400x460+%d+%d" % (max(0, x), self.root.winfo_rooty() + 90))
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(fill="x")
+        for txt, c, kind in ((_A("Continue", "كمّل"), "c", "primary"), (_A("Step over", "السطر التالي"), "n", "outline"),
+                             (_A("Step into", "ادخل الدالة"), "s", "outline"), (_A("Step out", "اطلع من الدالة"), "r", "outline")):
+            Btn(row, txt, lambda c=c: self._debug_cmd(c), kind=kind, role="bg", height=28, padx=8).pack(side="left", padx=(0, 4))
+        Btn(row, _A("Stop", "وقّف"), lambda: (self._debug_cmd("q"), self.stop_run()), kind="danger", role="bg", height=28, padx=8).pack(side="right")
+        dbg["status"] = tk.Label(w, text=visual(_A("Starting…", "يبدأ…")), font=(fam, fs(10), "bold"), bg=th["bg"], fg=th["accent"], anchor="w")
+        dbg["status"].pack(fill="x", pady=(8, 2))
+        dbg["stack_l"] = tk.Label(w, font=(fam, fs(9)), bg=th["bg"], fg=th.get("muted", th["fg"]), anchor="w", wraplength=370, justify="left")
+        dbg["stack_l"].pack(fill="x", pady=(0, 6))
+        tree = ttk.Treeview(w, columns=("v",), height=14, style=lc_tree_style(th))
+        tree.heading("#0", text=_A("Name", "الاسم"))
+        tree.heading("v", text=_A("Value", "القيمة"))
+        tree.column("#0", width=130)
+        tree.column("v", width=240)
+        tree.pack(fill="both", expand=True)
+        dbg["tree"] = tree
+        tk.Label(w, text="F5 / F10 / F11", font=(fam, fs(8)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(anchor="e")
+        for key, c in (("<F5>", "c"), ("<F10>", "n"), ("<F11>", "s")):
+            w.bind(key, lambda e, c=c: self._debug_cmd(c))
+        w.protocol("WM_DELETE_WINDOW", lambda: (self._debug_cmd("q"), self.stop_run()))
+
+    # ---- split editor ----
+    def toggle_split(self):
+        other = getattr(self, "split_ed", None)
+        if other is not None:
+            try:
+                other.pack_forget()
+            except tk.TclError:
+                pass
+            self.split_ed = None
+            if self.cur:
+                self.cur.pack_forget()
+                self.cur.pack(fill="both", expand=True)
+            return
+        if not self.cur or len(self.editors) < 2:
+            return self.toast(_A("Open two files to split the editor", "افتح ملفين عشان تقسم الشاشة"), "info", 3000)
+        i = self.editors.index(self.cur)
+        self.split_ed = self.editors[(i + 1) % len(self.editors)]
+        self._pack_split()
+
+    def _pack_split(self):
+        a, b = self.cur, self.split_ed
+        for e in self.editors:
+            if e.winfo_ismapped() or e in (a, b):
+                e.pack_forget()
+        a.pack(side="left", fill="both", expand=True)
+        b.pack(side="left", fill="both", expand=True, padx=(2, 0))
+        if not getattr(b, "_split_bound", False):
+            b._split_bound = True
+        for e in (a, b):
+            if not getattr(e, "_focus_bound", False):
+                e._focus_bound = True
+                e.text.bind("<FocusIn>", lambda ev, e=e: self._split_focus(e), add="+")
+
+    def _split_focus(self, e):
+        if getattr(self, "split_ed", None) is None or e is self.cur:
+            return
+        if e is self.split_ed:                       # clicking the right pane makes it the active one; the panes stay put
+            self.split_ed, self.cur = self.cur, e
+            self.tabbar.refresh()
+            e.on_cursor()
+            self.update_title()
+
+    # ---- custom shortcuts ----
+    def _apply_keymap(self):
+        for seq in getattr(self, "_custom_keys", []):
+            try:
+                self.root.unbind_all(seq)
+            except tk.TclError:
+                pass
+        self._custom_keys = []
+        cmds = self._keymap_commands()
+        for label, seq in (self.cfg.get("keymap") or {}).items():
+            fn = cmds.get(label)
+            if fn and seq:
+                try:
+                    self.root.bind_all(seq, lambda e, fn=fn: (fn(), "break")[1])
+                    self._custom_keys.append(seq)
+                except tk.TclError:
+                    continue
+
+    def _keymap_commands(self):
+        out = {}
+        for menu in ("File", "Edit", "View", "Run", "AI", "Tools", "Help"):
+            try:
+                for it in self.menu_items(menu):
+                    if it and len(it) >= 3 and callable(it[2]) and not str(it[0]).startswith(("✓", " ")):
+                        out["%s › %s" % (menu, it[0])] = it[2]
+            except Exception:
+                continue
+        return out
+
+    def open_keymap(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("Custom shortcuts", "تخصيص الاختصارات"))
+        w.configure(bg=th["bg"], padx=16, pady=12)
+        w.geometry("620x620")
+        tk.Label(w, text=visual(_A("Pick a command, press Set, then press the keys you want.", "اختر أمر، اضغط تعيين، وبعدها اضغط الأزرار اللي تبيها.")),
+                 font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(anchor="w")
+        filt = self._entry(w, th["bg"])
+        filt.pack(fill="x", pady=6, ipady=4)
+        tree = ttk.Treeview(w, columns=("k",), height=20, style=lc_tree_style(th))
+        tree.heading("#0", text=_A("Command", "الأمر"))
+        tree.heading("k", text=_A("Your shortcut", "اختصارك"))
+        tree.column("#0", width=380)
+        tree.column("k", width=180)
+        tree.pack(fill="both", expand=True)
+        km = self.cfg.setdefault("keymap", {})
+        cmds = self._keymap_commands()
+
+        def fill(*a):
+            tree.delete(*tree.get_children())
+            q = filt.get().lower()
+            for label in cmds:
+                if q in label.lower() or q in tr(label).lower():
+                    tree.insert("", "end", iid=label, text=tr(label.split(" › ")[0]) + " › " + tr(label.split(" › ", 1)[1]),
+                                values=(km.get(label, "").replace("<", "").replace(">", ""),))
+        filt.bind("<KeyRelease>", fill)
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(fill="x", pady=(8, 0))
+        hint = tk.Label(row, font=(fam, fs(10), "bold"), bg=th["bg"], fg=th["accent"])
+
+        def set_key():
+            sel = tree.selection()
+            if not sel:
+                return
+            label = sel[0]
+            hint.configure(text=visual(_A("Press the keys now…", "اضغط الأزرار الحين…")))
+            hint.pack(side="left", padx=10)
+
+            def grab(e):
+                if e.keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R", "Alt_L", "Alt_R", "Meta_L", "Meta_R", "Super_L", "Super_R"):
+                    return "break"
+                mods = []
+                if e.state & 0x4:
+                    mods.append("Control")
+                if e.state & 0x1:
+                    mods.append("Shift")
+                if e.state & (0x8 if not IS_MAC else 0x10):
+                    mods.append("Alt" if not IS_MAC else "Option")
+                if IS_MAC and e.state & 0x8:
+                    mods.append("Command")
+                key = e.keysym if len(e.keysym) > 1 else e.keysym.lower() if "Shift" not in mods else e.keysym.upper()
+                seq = "<%s>" % "-".join(mods + [key])
+                w.unbind("<Key>")
+                km[label] = seq
+                save_config(self.cfg)
+                self._apply_keymap()
+                hint.configure(text=seq)
+                fill()
+                return "break"
+            w.bind("<Key>", grab)
+            w.focus_force()
+
+        def clear_key():
+            for label in tree.selection():
+                km.pop(label, None)
+            save_config(self.cfg)
+            self._apply_keymap()
+            fill()
+        Btn(row, _A("Set", "تعيين"), set_key, kind="primary", role="bg", height=30, padx=14).pack(side="left")
+        Btn(row, _A("Remove", "إزالة"), clear_key, kind="outline", role="bg", height=30, padx=10).pack(side="left", padx=6)
+        fill()
+
+    # ---- classroom ----
+    def open_classroom(self):
+        th = self.theme
+        bg = th["bg"]
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        C = self.cloud
+        old = getattr(self, "_class_w", None)
+        try:
+            if old and old.winfo_exists():
+                old.destroy()
+        except tk.TclError:
+            pass
+        w = tk.Toplevel(self.root)
+        self._class_w = w
+        bring_front(w, self.root)
+        w.title(_A("Classroom", "الفصل"))
+        w.configure(bg=bg)
+        w.geometry("640x620")
+        outer = tk.Frame(w, bg=bg, padx=22, pady=16)
+        outer.pack(fill="both", expand=True)
+        if not Cloud.enabled() or not C.signed_in():
+            tk.Label(outer, text=visual(_A("Sign in to use classrooms.", "سجّل دخول عشان تستخدم الفصول.")), font=(fam, fs(13)), bg=bg, fg=th["fg"]).pack(pady=10)
+            if Cloud.enabled():
+                self._login_form(outer, bg, lambda: (self._cloud_start(), self.open_classroom()))
+            return
+        tk.Label(outer, text=visual(_A("Classroom", "الفصل")), font=(fam, fs(18), "bold"), bg=bg, fg=th["accent"], anchor="e" if ar else "w").pack(fill="x")
+        tk.Label(outer, text=visual(_A("Teachers make a class and share its code. Students type the code to join, then write in their own file - "
+                                       "the teacher sees every student's code live and can edit it.",
+                                       "الأستاذ يسوي فصل ويعطي الطلاب الكود. الطالب يكتب الكود وينضم ويكتب في ملفه - "
+                                       "والأستاذ يشوف كود كل طالب مباشرة ويقدر يعدل عليه.")),
+                 font=(fam, fs(10)), bg=bg, fg=th.get("muted", th["fg"]), wraplength=590, justify="right" if ar else "left",
+                 anchor="e" if ar else "w").pack(fill="x", pady=(2, 12))
+        join = tk.Frame(outer, bg=th.get("panel", bg), padx=12, pady=10)
+        join.pack(fill="x")
+        tk.Label(join, text=visual(_A("Join with a code", "انضم بالكود")), font=(fam, fs(11), "bold"), bg=join["bg"], fg=th["fg"]).pack(side="right" if ar else "left")
+        code_e = self._entry(join, join["bg"])
+        code_e.configure(width=10, font=(self.font.cget("family"), fs(14), "bold"), justify="center")
+
+        def do_join(ev=None):
+            code = code_e.get().strip().upper()
+            if len(code) < 4:
+                return
+            C.call(lambda: C._http("POST", "/rest/v1/rpc/join_room", {"code": code}), lambda r: (code_e.delete(0, "end"), self._enter_room(r), reload()),
+                   lambda m: self.toast(m, "error", 4000))
+        Btn(join, _A("Join", "انضم"), do_join, kind="primary", role="panel", height=32, padx=14).pack(side="left" if ar else "right")
+        code_e.pack(side="left" if ar else "right", padx=8, ipady=3)
+        code_e.bind("<Return>", do_join)
+        mk = tk.Frame(outer, bg=bg)
+        mk.pack(fill="x", pady=(12, 6))
+        name_e = self._entry(mk, bg)
+        st = {"lang": "python"}
+        lb = Btn(mk, "Python", lambda: None, kind="outline", role="bg", height=32, padx=10)
+
+        def flip():
+            st["lang"] = "cpp" if st["lang"] == "python" else "python"
+            lb.set_text("C++" if st["lang"] == "cpp" else "Python")
+        lb.cmd = flip
+
+        def create(ev=None):
+            name = name_e.get().strip()
+            if not name:
+                name_e.focus_set()
+                return
+            C.call(lambda: C.create_room(name, st["lang"], "class"), lambda rid: (name_e.delete(0, "end"), reload()), lambda m: self.toast(m, "error", 5000))
+        Btn(mk, _A("Create class", "سوّ فصل"), create, kind="primary", role="bg", height=32, padx=14).pack(side="left" if ar else "right", padx=(8, 0))
+        lb.pack(side="left" if ar else "right", padx=(8, 0))
+        name_e.pack(side="right" if ar else "left", fill="x", expand=True, ipady=5)
+        name_e.bind("<Return>", create)
+        lst = ScrollFrame(outer, bg)
+        lst.pack(fill="both", expand=True, pady=(8, 0))
+
+        def render(rows):
+            if not lst.winfo_exists():
+                return
+            for c in lst.inner.winfo_children():
+                c.destroy()
+            classes = [r for r in rows if r.get("kind") == "class" and r.get("accepted")]
+            if not classes:
+                tk.Label(lst.inner, text=visual(_A("No classes yet.", "ما عندك فصول للحين.")), font=(fam, fs(11)), bg=bg,
+                         fg=th.get("muted", th["fg"])).pack(pady=16)
+            for r in classes:
+                if r["owner"]:
+                    row = self._acct_row(lst.inner, r["name"], _A("You teach this class  ·  code ", "أنت أستاذ هذا الفصل  ·  الكود ") + (r.get("join_code") or "-")
+                                         + ("  ·  " + _A("locked", "مقفل") if r.get("locked") else ""))
+                    self._acct_btn(row, _A("Teach", "ادخل كأستاذ"), lambda r=r: self.open_teacher(r), "primary")
+                else:
+                    row = self._acct_row(lst.inner, r["name"], _A("Student", "طالب"))
+                    self._acct_btn(row, _A("My work", "شغلي"), lambda r=r: self._enter_room(dict(r, kind="class")), "primary")
+        C.call(C.rooms, render, lambda m: None)
+
+        def reload():
+            C.call(C.rooms, render, lambda m: None)
+
+    def _enter_room(self, r):
+        """Open a room after joining: a class gives the student their own file (copied from the task), a room opens its file."""
+        C = self.cloud
+        if r.get("kind") != "class" or r.get("owner") in (True, C.uid):
+            return self.open_room({"id": r["id"], "name": r["name"]})
+
+        def work():
+            task = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=like.task*&select=path,content" % r["id"]) or []
+            ext = os.path.splitext(task[0]["path"])[1] if task else ".py"
+            mine = "students/%s%s" % (C.uid, ext)
+            have = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&select=path" % (r["id"], urllib.parse.quote(mine))) or []
+            if not have:
+                C._http("POST", "/rest/v1/room_files", {"room_id": r["id"], "path": mine, "content": task[0]["content"] if task else "", "rev": 0,
+                                                        "updated_by": C.uid})
+            return mine, (task[0] if task else None)
+
+        def ok(res):
+            mine, task = res
+            if task:
+                ted = self.add_editor(None, task["content"], detect_lang(task["path"]))
+                ted.text.edit_reset()
+                ted.dirty = False
+                ted.title = lambda: "%s · %s" % (r["name"], _A("task", "المهمة"))
+            self.open_room({"id": r["id"], "name": r["name"]}, path=mine, label=_A("my work", "شغلي"))
+        C.call(work, ok, lambda m: self.toast(m, "error", 5000))
+
+    def open_teacher(self, r):
+        th = self.theme
+        bg = th["bg"]
+        fam = self.ui_font.cget("family")
+        C = self.cloud
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("Teaching: ", "التدريس: ") + r["name"])
+        w.configure(bg=bg)
+        w.geometry("1060x680")
+        top = tk.Frame(w, bg=bg, padx=16, pady=10)
+        top.pack(fill="x")
+        tk.Label(top, text=r["name"], font=(fam, fs(16), "bold"), bg=bg, fg=th["fg"]).pack(side="left")
+        code_l = tk.Label(top, text="  %s  " % (r.get("join_code") or "------"), font=(self.font.cget("family"), fs(20), "bold"), bg=th["accent"],
+                          fg=th.get("accent_fg", "#000000"))
+        code_l.pack(side="left", padx=16)
+        st = {"locked": bool(r.get("locked")), "sel": None, "rows": {}}
+        lock_b = Btn(top, "", lambda: None, kind="outline", role="bg", height=30, padx=12)
+
+        def paint_lock():
+            lock_b.set_text(_A("Unlock (let students join)", "افتح الانضمام") if st["locked"] else _A("Lock (no new students)", "اقفل الانضمام"))
+        paint_lock()
+
+        def toggle_lock():
+            v = not st["locked"]
+            C.call(lambda: C._http("PATCH", "/rest/v1/rooms?id=eq.%s" % r["id"], {"locked": v}), lambda x: (st.update(locked=v), paint_lock()),
+                   lambda m: self.toast(m, "error"))
+        lock_b.cmd = toggle_lock
+        lock_b.pack(side="left")
+        Btn(top, _A("Edit the task", "عدّل المهمة"), lambda: self._open_task(r), kind="primary", role="bg", height=30, padx=12).pack(side="right")
+        body = tk.Frame(w, bg=bg)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        left = tk.Frame(body, bg=th.get("panel", bg), width=260)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        tk.Label(left, text=visual(_A("Students", "الطلاب")), font=(fam, fs(11), "bold"), bg=left["bg"], fg=th["accent"]).pack(anchor="w", padx=10, pady=(8, 4))
+        lb = tk.Listbox(left, bg=left["bg"], fg=th["fg"], relief="flat", highlightthickness=0, font=(fam, fs(11)), activestyle="none",
+                        selectbackground=mix(left["bg"], th["accent"], .35))
+        lb.pack(fill="both", expand=True, padx=6, pady=(0, 8))
+        right = tk.Frame(body, bg=bg)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        info = tk.Label(right, text=visual(_A("Pick a student to see their code live.", "اختر طالب عشان تشوف كوده مباشرة.")), font=(fam, fs(11)),
+                        bg=bg, fg=th.get("muted", th["fg"]), anchor="w")
+        info.pack(fill="x")
+        prev = tk.Text(right, font=self.font, bg=th.get("panel", bg), fg=th["fg"], relief="flat", padx=12, pady=10, wrap="none")
+        prev.pack(fill="both", expand=True, pady=6)
+        Btn(right, _A("Open and edit with the student", "افتح وعدّل مع الطالب"),
+            lambda: st["sel"] and self.open_room({"id": r["id"], "name": r["name"]}, path=st["sel"], label="@" + st["rows"][st["sel"]][0]),
+            kind="primary", role="bg", height=32, padx=14).pack(anchor="e")
+
+        def work():
+            mem = C._http("GET", "/rest/v1/room_members?room_id=eq.%s&select=user_id" % r["id"]) or []
+            ids = [m["user_id"] for m in mem]
+            names = {}
+            if ids:
+                for p in C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(ids)) or []:
+                    names[p["id"]] = p["username"]
+            files = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=like.students*&select=path,content,updated_at" % r["id"]) or []
+            return names, files
+
+        def ok(res):
+            if not w.winfo_exists():
+                return
+            names, files = res
+            rows = {}
+            for f in files:
+                uid = os.path.splitext(f["path"].split("/", 1)[-1])[0]
+                rows[f["path"]] = (names.get(uid, "?"), f["content"], (f.get("updated_at") or "")[11:19])
+            for uid, n in names.items():
+                if not any(p.startswith("students/" + uid) for p in rows):
+                    rows["students/%s" % uid] = (n, None, "")
+            keys = sorted(rows, key=lambda p: rows[p][0].lower())
+            sel = st["sel"]
+            if [lb.get(i) for i in range(lb.size())] != ["  @%s" % rows[k][0] for k in keys]:
+                lb.delete(0, "end")
+                for k in keys:
+                    lb.insert("end", "  @%s" % rows[k][0])
+            st["rows"], st["keys"] = rows, keys
+            if sel in rows and rows[sel][1] is not None:
+                cur = prev.get("1.0", "end-1c")
+                if cur != rows[sel][1]:
+                    top_ = prev.yview()[0]
+                    prev.delete("1.0", "end")
+                    prev.insert("1.0", rows[sel][1])
+                    prev.yview_moveto(top_)
+                info.configure(text=visual("@%s  ·  %s %s" % (rows[sel][0], _A("last change", "آخر تعديل"), rows[sel][2])))
+            w.after(2500, lambda: C.call(work, ok, lambda m: w.after(5000, lambda: C.call(work, ok, lambda m2: None))) if w.winfo_exists() else None)
+
+        def pick(ev=None):
+            i = lb.curselection()
+            if not i or not st.get("keys"):
+                return
+            k = st["keys"][i[0]]
+            st["sel"] = k if st["rows"][k][1] is not None else None
+            prev.delete("1.0", "end")
+            if st["sel"] is None:
+                info.configure(text=visual(_A("This student hasn't opened the class yet.", "الطالب هذا ما فتح الفصل للحين.")))
+            else:
+                prev.insert("1.0", st["rows"][k][1])
+        lb.bind("<<ListboxSelect>>", pick)
+        C.call(work, ok, lambda m: info.configure(text=m))
+
+    def _open_task(self, r):
+        C = self.cloud
+
+        def work():
+            rows = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=like.task*&select=path" % r["id"]) or []
+            return rows[0]["path"] if rows else None
+        C.call(work, lambda p: p and self.open_room({"id": r["id"], "name": r["name"]}, path=p, label=_A("task", "المهمة")),
+               lambda m: self.toast(m, "error"))
+
     # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
     ADMIN_HASH = "c072145b16e5b564c5d76a33616caaa2186a1a0ef9d7831e0a9991b0e685742b"
 
@@ -12611,7 +13506,38 @@ class AppCloudMixin:
             note(_A("Loading…", "يحمّل…"))
             C.call(lambda: C._http("GET", "/rest/v1/crash_reports?select=id,build,os,trace,created_at&order=id.desc&limit=300") or [], ok, fail)
 
+        def chatmod():
+            def work():
+                rows = C._http("GET", "/rest/v1/community_messages?select=id,user_id,body,created_at&order=id.desc&limit=150") or []
+                ids = {r["user_id"] for r in rows}
+                names = {}
+                if ids:
+                    for p in C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(ids)) or []:
+                        names[p["id"]] = p["username"]
+                return rows, names
+
+            def ok(res):
+                rows, names = res
+                f = scroller()
+                top_ = tk.Frame(f, bg=bg)
+                top_.pack(fill="x", pady=(0, 6))
+
+                def wipe():
+                    if messagebox.askyesno(_A("Delete all chat", "حذف كل الدردشة"), _A("Delete every chat message?", "تحذف كل رسائل الدردشة؟"), parent=w):
+                        C.call(lambda: C._http("DELETE", "/rest/v1/community_messages?id=gt.0"), lambda x: chatmod(), lambda m: self.toast(m, "error"))
+                Btn(top_, _A("Delete all chat", "احذف كل الدردشة"), wipe, kind="danger", role="bg", height=30, padx=12).pack(side="left" if ar else "right")
+                if not rows:
+                    note(_A("The chat is empty", "الدردشة فاضية"))
+                    return
+                for m in rows:
+                    r = self._acct_row(f, m["body"][:90], "@%s  ·  %s" % (names.get(m["user_id"], "?"), (m.get("created_at") or "")[:16].replace("T", " ")))
+                    self._acct_btn(r, _A("Delete", "حذف"), lambda i=m["id"]: C.call(lambda: C._http("DELETE", "/rest/v1/community_messages?id=eq.%d" % i),
+                                                                                   lambda x: chatmod(), lambda e: self.toast(e, "error")))
+            note(_A("Loading…", "يحمّل…"))
+            C.call(work, ok, fail)
+
         pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users), ("crashes", _A("Crashes", "الأعطال"), crashes),
+                 ("chat", _A("Chat", "الدردشة"), chatmod),
                  ("rooms", _A("All rooms", "كل الغرف"), rooms), ("announce", _A("Announcement", "إعلان"), announce))
 
         def show(k):
@@ -12855,6 +13781,19 @@ class AppCloudMixin:
         bg = th["bg"]
         fam = self.ui_font.cget("family")
         ar = _LANG[0] == "ar"
+        jn = tk.Frame(body, bg=bg)
+        jn.pack(fill="x", pady=(0, 8))
+        je = self._entry(jn, bg)
+        je.configure(width=10, justify="center")
+
+        def join(ev=None):
+            code = je.get().strip().upper()
+            if len(code) >= 4:
+                act(lambda: self.cloud._http("POST", "/rest/v1/rpc/join_room", {"code": code}), lambda r: (je.delete(0, "end"), self._enter_room(r)))
+        Btn(jn, _A("Join with code", "انضم بالكود"), join, kind="outline", role="bg", height=30, padx=12).pack(side="left" if ar else "right", padx=(8, 0))
+        je.pack(side="left" if ar else "right", ipady=4)
+        je.bind("<Return>", join)
+        tk.Label(jn, text=visual(_A("Got a room code?", "عندك كود غرفة؟")), font=(fam, fs(10)), bg=bg, fg=th.get("muted", th["fg"])).pack(side="left" if ar else "right", padx=8)
         mk = tk.Frame(body, bg=bg)
         mk.pack(fill="x", pady=(0, 10))
         e = self._entry(mk, bg)
@@ -12908,8 +13847,22 @@ class AppCloudMixin:
                     self._acct_btn(r, _A("Join", "انضم"), lambda rm=room: act(lambda: self.cloud.accept_room(rm["id"]), lambda x: self.open_room(rm)), "primary")
                     self._acct_btn(r, _A("Decline", "رفض"), lambda rm=room: act(lambda: self.cloud.leave_room(rm["id"], False)))
                     continue
-                r = self._acct_row(lst, room["name"], _A("Your room", "غرفتك") if room["owner"] else _A("Member", "عضو"))
-                self._acct_btn(r, _A("Open", "افتح"), lambda rm=room: self.open_room(rm), "primary")
+                if room.get("kind") == "class":
+                    sub = _A("Class", "فصل") + ("  ·  " + _A("code ", "الكود ") + (room.get("join_code") or "-") if room["owner"] else "")
+                elif room["owner"]:
+                    sub = _A("Your room", "غرفتك") + "  ·  " + _A("code ", "الكود ") + (room.get("join_code") or "-") + \
+                        ("  ·  " + _A("locked", "مقفلة") if room.get("locked") else "")
+                else:
+                    sub = _A("Member", "عضو")
+                r = self._acct_row(lst, room["name"], sub)
+                if room.get("kind") == "class":
+                    self._acct_btn(r, _A("Teach", "ادخل كأستاذ") if room["owner"] else _A("My work", "شغلي"),
+                                   lambda rm=room: self.open_teacher(rm) if rm["owner"] else self._enter_room(rm), "primary")
+                else:
+                    self._acct_btn(r, _A("Open", "افتح"), lambda rm=room: self.open_room(rm), "primary")
+                if room["owner"]:
+                    self._acct_btn(r, _A("Unlock", "افتحها") if room.get("locked") else _A("Lock", "اقفلها"),
+                                   lambda rm=room: act(lambda: self.cloud._http("PATCH", "/rest/v1/rooms?id=eq.%s" % rm["id"], {"locked": not rm.get("locked")})))
                 self._acct_btn(r, _A("Invite", "ادعُ"), lambda rm=room: invite(rm))
                 self._acct_btn(r, _A("Members", "الأعضاء"), lambda rm=room: members(rm))
                 self._acct_btn(r, _A("Delete", "حذف") if room["owner"] else _A("Leave", "اطلع"),
@@ -12934,21 +13887,31 @@ class AppCloudMixin:
         status(_A("Loading…", "يحمّل…"))
         reload()
 
-    def open_room(self, room):
+    def open_room(self, room, path=None, label=None):
         for ed in self.editors:
-            if getattr(ed, "room", None) and ed.room.rid == room["id"] and ed.room.alive:
+            if getattr(ed, "room", None) and ed.room.rid == room["id"] and ed.room.alive and (path is None or ed.room.path == path):
                 self.switch_to(ed)
                 return
+
+        def fetch():
+            if path is None:
+                return self.cloud.room_file(room["id"])
+            rows = self.cloud._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&select=path,content,rev" % (room["id"], urllib.parse.quote(path))) or []
+            if not rows:
+                raise CloudError(_A("That file isn't in the room", "الملف هذا مو موجود في الغرفة"))
+            return rows[0]
 
         def ok(f):
             ed = self.add_editor(None, f["content"], lang=detect_lang(f["path"]))
             ed.text.edit_reset()
             ed.dirty = False
-            RoomSession(self, ed, room["id"], room["name"], f["path"], f["rev"], f["content"])
+            rs = RoomSession(self, ed, room["id"], room["name"], f["path"], f["rev"], f["content"])
+            if label:
+                rs.label = label
             self.tabbar.refresh()
             self.update_title()
             self.toast(_A("Room \"%s\" - everyone's edits appear here live", "غرفة \"%s\" - تعديلات الكل تظهر هنا مباشرة") % room["name"], "success", 4000)
-        self.cloud.call(lambda: self.cloud.room_file(room["id"]), ok, lambda m: self.toast(m, "error"))
+        self.cloud.call(fetch, ok, lambda m: self.toast(m, "error"))
 
 
 
@@ -13862,7 +14825,7 @@ class App(AppCloudMixin):
                     ("Open Recent…", "", self._recent_menu), None,
                     ("Save", "Ctrl+S", self.save), ("Save As…", "Ctrl+Shift+S", self.save_as), ("Save All", "", self.save_all), None,
                     ("Account & friends", "", lambda: self.open_account("friends")), ("Code rooms", "", lambda: self.open_account("rooms")),
-                    ("Community", "", self.open_community),
+                    ("Community", "", self.open_community), ("Classroom", "", self.open_classroom),
                     *([("Admin panel", "", self.open_admin)] if self.cloud.s.get("admin") and self.cloud.signed_in() else []),
                     ("File history…", "", self.open_history), ("Restart Legend Code", "", self.restart_app),
                     None,
@@ -13880,7 +14843,7 @@ class App(AppCloudMixin):
                     ("Duplicate Line", "Ctrl+D", lambda: ed(lambda e: e.duplicate_line())),
                     ("Format Document", "", self.format_document)]
         if name == "View":
-            return [("Full Screen", "F11", self.toggle_fullscreen), None,
+            return [("Full Screen", "F11", self.toggle_fullscreen), ("Split editor", "Ctrl+\\", self.toggle_split), None,
                     ("Toggle Sidebar", "Ctrl+B", self.toggle_sidebar), ("Toggle Bottom Panel", "Ctrl+J", self.toggle_panel),
                     ("Toggle Assistant", "Ctrl+L", self.toggle_ai), ("Home Page", "", self.show_home), None,
                     ("Explorer", "Ctrl+Shift+E", lambda: self.activity("explorer", True)),
@@ -13891,7 +14854,8 @@ class App(AppCloudMixin):
                     ("Reset Zoom", "Ctrl+0", lambda: self.zoom(0)), None,
                     ("Fold All", "", lambda: ed(lambda e: e.fold_all())), ("Unfold All", "", lambda: ed(lambda e: e.unfold_all()))]
         if name == "Run":
-            return [("Run", "F5  ·  Ctrl+R", self.run_current), ("Run without debugging", "Ctrl+F5", self.run_current),
+            return [("Run", "F5  ·  Ctrl+R", self.run_current), ("Debug", "F6", self.debug_current),
+                    ("Toggle breakpoint", "F9", lambda: ed(lambda e: e.toggle_breakpoint())), ("Run without debugging", "Ctrl+F5", self.run_current),
                     ("Build only", "F7", lambda: self.run_current(build_only=True)), ("Stop", "Shift+F5  ·  Ctrl+.", self.stop_run), None,
                     ("Show Terminal", "", lambda: self.show_panel(True, "Terminal")),
                     ("Show Problems", "", lambda: self.show_panel(True, "Problems")), None,
@@ -13909,8 +14873,9 @@ class App(AppCloudMixin):
             X = self._xform
             return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
                     ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), None,
-                    ("Community", "", self.open_community), ("Daily challenge", "", self.open_daily), ("Theme editor", "", self.open_theme_editor),
-                    ("Source control (Git)", "", self.open_git), ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
+                    ("Community", "", self.open_community), ("Classroom", "", self.open_classroom), ("Daily challenge", "", self.open_daily),
+                    ("Theme editor", "", self.open_theme_editor), ("Source control (Git)", "", self.open_git), ("Custom shortcuts", "", self.open_keymap),
+                    ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
                     ("Remove duplicate lines", "", lambda: X(lambda t: "\n".join(dict.fromkeys(t.split("\n"))))),
                     ("Trim trailing spaces", "", lambda: X(lambda t: "\n".join(l.rstrip() for l in t.split("\n")))),
                     ("Tabs to spaces", "", lambda: X(lambda t: t.expandtabs(int(self.cfg.get("tab_size", 4))))), None,
@@ -14438,6 +15403,22 @@ class App(AppCloudMixin):
         if self.cur is ed and not was_home:
             self.tabbar.refresh()
             return
+        sp = getattr(self, "split_ed", None)
+        if sp is not None and sp not in self.editors:
+            self.split_ed = sp = None
+        if sp is not None:
+            if ed is sp:                                   # the right pane becomes active, the left one stays visible
+                self.split_ed, self.cur = self.cur, ed
+            else:
+                if self.cur and self.cur is not ed:
+                    self.cur.popup.hide()
+                self.cur = ed
+            self._pack_split()
+            ed.text.focus_set()
+            self.tabbar.refresh()
+            ed.on_cursor()
+            self.update_title()
+            return
         if self.cur and self.cur is not ed:
             self.cur.popup.hide()
             self.cur.pack_forget()
@@ -14446,7 +15427,10 @@ class App(AppCloudMixin):
         ed.text.focus_set()
         if self.cfg.get("anim_level") == "expressive" and self.anim.on and not self._instant:
             try:                                               # a soft curtain slides away to reveal the tab
-                cov = tk.Frame(ed, bg=mix(self.theme["bg"], self.theme["accent"], .10))
+                old = getattr(self, "_wipe_cov", None)
+                if old is not None and old.winfo_exists():
+                    old.destroy()                              # a quick second switch must not leave the first curtain behind
+                cov = self._wipe_cov = tk.Frame(ed, bg=mix(self.theme["bg"], self.theme["accent"], .10))
                 cov.place(relx=0, rely=0, relwidth=1, relheight=1)
                 tween(("tab-wipe",), 260, lambda p: cov.winfo_exists() and cov.place_configure(relx=p),
                       lambda: cov.winfo_exists() and cov.destroy(), ease_out_expo)
@@ -16294,7 +17278,7 @@ class SettingsWindow:
     def page_general(self):
         app = self.app
         self.section("Language")
-        self.select("Interface language", "ui_lang", [("English", "en"), ("العربية", "ar")], "The interface changes after a restart.", width=18, apply=self._lang_changed)
+        self.select("Interface language", "ui_lang", [("English", "en"), ("العربية", "ar"), ("Español", "es"), ("Français", "fr")], "The interface changes after a restart.", width=18, apply=self._lang_changed)
         self.section("Start")
         self.switch("Remember my work when I close", "hot_exit", "Open tabs, unsaved text, cursor positions and the chat come back next time, without asking to save.", default=True)
         self.switch("Start in full screen", "fullscreen_start")

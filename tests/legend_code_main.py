@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 41                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 42                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -143,7 +143,8 @@ def tr(text):
         return STR_ES.get(text, text)
     if _LANG[0] == "fr":
         return STR_FR.get(text, text)
-    return STR_AR.get(text, text)
+    t = STR_AR.get(text, text)
+    return t.replace("C++", "C++\u200e") if "C++" in t else t
 
 
 def ease_out(p):
@@ -8301,7 +8302,7 @@ def log_crash(where):
 
 
 def _A(en, ar):
-    return ar if _LANG[0] == "ar" else en
+    return ar.replace("C++", "C++\u200e") if _LANG[0] == "ar" else en
 
 
 ACADEMY_ROUND_TIPS = (
@@ -11505,16 +11506,17 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Community: chat with everyone, play games other people made and publish yours, share themes (File > Community).",
-     "المجتمع: دردش مع الكل، العب ألعاب سواها غيرك وانشر لعبتك، وشارك الثيمات (File ← المجتمع)."),
-    ("Daily challenge: a small coding problem every day with automatic checking, in Python or C++ - keep your streak going.",
-     "التحدي اليومي: مسألة برمجة صغيرة كل يوم وتنفحص تلقائياً، بـ Python أو C++ - وحافظ على سلسلتك."),
-    ("Theme editor: make your own theme, colour by colour, and share it (Tools > Theme editor).",
-     "محرر الثيمات: سوّ ثيمك لون لون وشاركه (Tools ← محرر الثيمات)."),
-    ("Code rooms show where each friend is typing, with their name, and who's in the room.",
-     "غرف الكود صارت تبين وين يكتب كل صديق باسمه، ومين موجود في الغرفة."),
-    ("Git and GitHub: commit, push, pull, clone and connect to GitHub without the terminal (Tools > Source control).",
-     "Git و GitHub: احفظ التعديلات وارفعها واسحبها وانسخ مستودعات واربط مع GitHub بدون ترمنال (Tools ← التحكم بالنسخ)."),
+    ("Classroom: a teacher makes a class and shares its code; students join with the code and write in their own file. "
+     "The teacher sees every student's code live and can edit it with them (Tools > Classroom).",
+     "الفصل: الأستاذ يسوي فصل ويعطي الطلاب الكود، والطالب ينضم بالكود ويكتب في ملفه. والأستاذ يشوف كود كل طالب مباشرة ويقدر يعدل معه (Tools ← الفصل)."),
+    ("Room codes and locked rooms: every room has a code to join, and its owner can lock it so no one new gets in.",
+     "أكواد الغرف والغرف المقفلة: كل غرفة لها كود للانضمام، وصاحبها يقدر يقفلها عشان ما يدخل أحد جديد."),
+    ("Debugger for Python: click left of a line number for a breakpoint, press F6, then step line by line and watch the variables.",
+     "المنقّح لبايثون: اضغط يسار رقم السطر عشان تحط نقطة توقف، واضغط F6، وامشِ سطر سطر وشوف قيم المتغيرات."),
+    ("Smarter autocomplete: each suggestion explains itself - what it does and how to call it.",
+     "إكمال تلقائي أذكى: كل اقتراح يشرح نفسه - وش يسوي وكيف تستخدمه."),
+    ("Split editor (Ctrl+\\), your own keyboard shortcuts (Tools > Custom shortcuts), and the interface in Spanish and French.",
+     "تقسيم الشاشة (Ctrl+\\)، واختصاراتك الخاصة (Tools ← تخصيص الاختصارات)، والواجهة بالإسبانية والفرنسية."),
 )
 
 
@@ -11631,7 +11633,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - part 2", "التحديث الكبير - الجزء 2")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - part 3", "التحديث الكبير - الجزء 3")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
