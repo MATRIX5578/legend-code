@@ -219,7 +219,8 @@ STR_AR.update({
     "Press F5 to run": "اضغط F5 للتشغيل", "Running…": "يعمل…", "Building…": "جاري البناء…", "Build OK": "تم البناء",
     "Build failed": "فشل البناء", "Stopped": "متوقف", "Finished": "انتهى", "Language mode": "لغة الملف",
     "Compilers found on this PC": "المترجمات الموجودة على هذا الجهاز", "Indentation": "المسافات البادئة", "AI provider": "مزوّد المساعد",
-    "✔ No syntax errors": "✔ لا أخطاء في الصياغة", "Hide panel (Ctrl+J)": "إخفاء اللوحة (Ctrl+J)", "Clear": "مسح",
+    "✔ No syntax errors": "✔ لا أخطاء في الصياغة", "'%s' is not defined - a typo, or it is used before it gets a value?": "'%s' مو معرّف - غلط في الكتابة، أو تستخدمه قبل ما تعطيه قيمة؟",
+    "'%s' is imported but never used": "'%s' مستورد بس ما استخدمته", "Hide panel (Ctrl+J)": "إخفاء اللوحة (Ctrl+J)", "Clear": "مسح",
     "Build successful": "تم البناء بنجاح", "Build failed - click an error to jump to it": "فشل البناء - اضغط على خطأ للانتقال إليه",
     "Open a file first": "افتح ملفًا أولًا", "Open the file with the error first": "افتح الملف الذي فيه الخطأ أولًا",
     "That folder no longer exists": "هذا المجلد لم يعد موجودًا", "Input closed (EOF sent)": "تم إغلاق الإدخال",
@@ -3135,6 +3136,88 @@ class Anim:
 ANIM = [None]
 
 
+def py_lint(src):
+    """Live checks for Python from the AST alone (no extra packages): names used but never defined anywhere
+    (typos like `pritn`) and imports that are never used. Returns [(line, col, end_col, kind, message)]."""
+    import ast
+    import builtins
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    bound = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__builtins__", "__spec__", "__loader__", "__package__",
+                                 "__annotations__", "__dict__", "__class__", "__debug__", "self", "cls", "__path__", "reveal_type"}
+    imported, used, star = {}, set(), False
+    all_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            a = node.args
+            for x in getattr(a, "posonlyargs", []) + a.args + a.kwonlyargs + [a.vararg, a.kwarg]:
+                if x is not None:
+                    bound.add(x.arg)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for al in node.names:
+                if al.name == "*":
+                    star = True
+                    continue
+                nm = (al.asname or al.name).split(".")[0]
+                bound.add(nm)
+                if not (isinstance(node, ast.ImportFrom) and node.module == "__future__"):
+                    imported.setdefault(nm, (node.lineno, node.col_offset))
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                bound.add(node.id)
+            else:
+                used.add(node.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, ast.Attribute):
+            pass
+        elif hasattr(ast, "MatchAs") and isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bound.add(node.name)
+        elif hasattr(ast, "MatchMapping") and isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 60:
+            all_names.add(node.value)                  # names listed in __all__ / strings count as used
+        elif hasattr(ast, "TypeVar") and isinstance(node, getattr(ast, "TypeVar")):
+            bound.add(node.name)
+    out = []
+    if not star:
+        seen = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in bound:
+                key = (node.lineno, node.col_offset)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((node.lineno, node.col_offset, node.col_offset + len(node.id), "warning",
+                            tr("'%s' is not defined - a typo, or it is used before it gets a value?") % node.id))
+    for nm, (ln, col) in imported.items():
+        if nm not in used and nm not in all_names:
+            out.append((ln, col, col + 6, "hint", tr("'%s' is imported but never used") % nm))
+    out.sort()
+    return out[:200]
+
+
+def cpp_check(src, compiler):
+    """Compile-check C/C++ text without building it (g++ -fsyntax-only). Returns [(line, col, end, kind, msg)]."""
+    try:
+        cp = subprocess.run([compiler, "-fsyntax-only", "-x", "c++", "-std=c++17", "-fdiagnostics-color=never", "-"],
+                            input=src, capture_output=True, text=True, timeout=12,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = []
+    for m in re.finditer(r"^<stdin>:(\d+):(\d+):\s*(fatal error|error|warning):\s*(.+)$", cp.stderr, re.M):
+        ln, col = int(m.group(1)), max(0, int(m.group(2)) - 1)
+        out.append((ln, col, col + 1, "error" if "error" in m.group(3) else "warning", m.group(4).strip()))
+    return out[:100]
+
+
 def pane_shown(paned, w):
     """panes() gives Tcl objects (not str) on some Tk builds, so compare names as strings."""
     try:
@@ -3520,8 +3603,24 @@ class Tooltip:
                 x, y = self.w.winfo_rootx(), self.w.winfo_rooty() + self.w.winfo_height() + 6
             tw.geometry("+%d+%d" % (x, y))
             self.tw = tw
+            self.w.after(250, self._watch)
         except Exception:
             self.tw = None
+
+    def _watch(self):
+        """macOS doesn't always send <Leave> (for example when a menu covers the button): hide once the pointer is away."""
+        if self.tw is None:
+            return
+        try:
+            px, py = self.w.winfo_pointerxy()
+            x0, y0 = self.w.winfo_rootx(), self.w.winfo_rooty()
+            inside = x0 <= px < x0 + self.w.winfo_width() and y0 <= py < y0 + self.w.winfo_height()
+            if not inside or not self.w.winfo_viewable():
+                self._leave()
+                return
+            self.w.after(250, self._watch)
+        except tk.TclError:
+            self._leave()
 
 
 # ---- buttons ----------------------------------------------------------------
@@ -4312,6 +4411,9 @@ class Editor(tk.Frame):
         t.bind("<KeyPress>", self._on_keypress)
         self.app._ctrl_hook(t)
         t.bind("<KeyRelease>", self._on_keyrelease)
+        t.bind("<Motion>", self._lint_hover, add="+")
+        t.bind("<Leave>", lambda e: self._lint_tip_hide(), add="+")
+        t.bind("<KeyPress>", lambda e: self._lint_tip_hide() if getattr(self, "_lt", None) is not None else None, add="+")
         t.bind("<ButtonRelease-1>", lambda e: self.on_cursor())
         t.bind("<Button-1>", lambda e: (self.popup.hide(), self.app.close_popup()))
         t.bind("<FocusOut>", lambda e: self.popup.hide())
@@ -4368,6 +4470,11 @@ class Editor(tk.Frame):
         t.tag_configure("curline", background=th["cur"])
         t.tag_configure("runerr", background=th["err"])
         t.tag_configure("synerr", background=th["err"])
+        for tag, col in (("lint_err", th["red"]), ("lint_warn", th["yellow"]), ("lint_hint", th.get("muted", th["fg"]))):
+            try:
+                t.tag_configure(tag, underline=True, underlinefg=col)
+            except tk.TclError:
+                t.tag_configure(tag, underline=True)
         t.tag_configure("bracket", background=th["bracket"])
         t.tag_configure("match", background=th["match"])
         t.tag_configure("matchcur", background=th["accent"], foreground=th["accent_fg"])
@@ -4516,12 +4623,113 @@ class Editor(tk.Frame):
                 if e.lineno:
                     self.syn_line = e.lineno
                     t.tag_add("synerr", "%d.0" % e.lineno, "%d.0" % (e.lineno + 1))
+                    try:
+                        c0 = max(0, (e.offset or 1) - 1)
+                        t.tag_add("lint_err", "%d.%d" % (e.lineno, c0), "%d.%d" % (e.lineno, c0 + max(1, (getattr(e, "end_offset", 0) or 0) - c0 - 1)))
+                    except (tk.TclError, TypeError):
+                        pass
                 self.syn_msg = "%s (line %s)" % (e.msg, e.lineno)
             except Exception:
                 pass
+        self.lint = []
+        for tag in ("lint_err", "lint_warn", "lint_hint"):
+            if tag != "lint_err" or not self.syn_line:
+                t.tag_remove(tag, "1.0", "end")
+        if self.lang == "python" and not self.syn_line and self.app.cfg.get("live_errors", True) and int(t.index("end-1c").split(".")[0]) <= 4000:
+            self.lint = py_lint(self.get_text())
+            self._paint_lint()
+        elif self.lang in ("cpp", "c") and self.app.cfg.get("live_errors", True):
+            self._cpp_check_soon()
         self.schedule_ln()
         self.app.update_status()
         self.app.update_problems_syntax(self)
+
+    def _paint_lint(self):
+        t = self.text
+        for tag in ("lint_err", "lint_warn", "lint_hint"):
+            if tag != "lint_err" or not self.syn_line:
+                t.tag_remove(tag, "1.0", "end")
+        for ln, c0, c1, kind, msg in self.lint:
+            tag = {"error": "lint_err", "warning": "lint_warn"}.get(kind, "lint_hint")
+            try:
+                t.tag_add(tag, "%d.%d" % (ln, c0), "%d.%d" % (ln, max(c1, c0 + 1)))
+            except tk.TclError:
+                pass
+        self.app.update_problems_syntax(self)
+
+    def _cpp_check_soon(self):
+        try:
+            cc = find_cxx(self.app.cfg)
+        except Exception:
+            cc = shutil.which("g++") or shutil.which("clang++")
+        if not cc or getattr(self, "_cpp_busy", False):
+            return
+        src, rev = self.get_text(), self.rev
+        self._cpp_busy = True
+
+        def work():
+            res = cpp_check(src, cc)
+            try:
+                self.after(0, lambda: done(res))
+            except (tk.TclError, RuntimeError):
+                pass
+
+        def done(res):
+            self._cpp_busy = False
+            if res is None or rev != self.rev:
+                return
+            self.lint = res
+            self._paint_lint()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _lint_hover(self, e):
+        if getattr(self, "_lt_job", None):
+            self.after_cancel(self._lt_job)
+        self._lt_job = self.after(380, lambda x=e.x, y=e.y: self._lint_tip(x, y))
+
+    def _lint_tip(self, x, y):
+        self._lt_job = None
+        msg = self.lint_at("@%d,%d" % (x, y))
+        if not msg:
+            self._lint_tip_hide()
+            return
+        if getattr(self, "_lt_msg", None) == msg and getattr(self, "_lt", None) is not None:
+            return
+        self._lint_tip_hide()
+        th = T()
+        try:
+            tw = tk.Toplevel(self.text)
+            tw.wm_overrideredirect(True)
+            tw.configure(bg=th["border"])
+            tk.Label(tw, text=visual(msg), bg=th["pop"], fg=th["fg"], padx=10, pady=5, wraplength=460, justify="left",
+                     font=("Segoe UI" if IS_WIN else "TkDefaultFont", fs(10))).pack(padx=1, pady=1)
+            tw.geometry("+%d+%d" % (self.text.winfo_rootx() + x + 12, self.text.winfo_rooty() + y + 18))
+            self._lt, self._lt_msg = tw, msg
+            self.after(6000, self._lint_tip_hide)
+        except tk.TclError:
+            self._lt = None
+
+    def _lint_tip_hide(self):
+        tw = getattr(self, "_lt", None)
+        self._lt, self._lt_msg = None, None
+        if tw is not None:
+            try:
+                tw.destroy()
+            except tk.TclError:
+                pass
+
+    def lint_at(self, index):
+        """Message of the live error/warning under a text index, if any."""
+        try:
+            ln, col = map(int, self.text.index(index).split("."))
+        except (tk.TclError, ValueError):
+            return None
+        if self.syn_line == ln and self.syn_msg:
+            return self.syn_msg
+        for l, c0, c1, kind, msg in getattr(self, "lint", []):
+            if l == ln and c0 <= col <= max(c1, c0 + 1):
+                return msg
+        return None
 
     def set_run_errors(self, lines):
         self.clear_run_errors()
@@ -12249,7 +12457,10 @@ class App(AppCloudMixin):
         """A menu opened by hovering closes by itself once the pointer has left the menu bar and the menu for a moment.
         Once you click inside it, it behaves like a normal menu."""
         p = self.popup
+        dbg = os.environ.get("LEGEND_DEBUG_MENU")
         if not p or p is not getattr(self, "_hover_menu", None) or self.menu_name not in self.menu_chips:
+            if dbg:
+                print("watch stop:", bool(p), p is getattr(self, "_hover_menu", None), self.menu_name, flush=True)
             return
         try:
             x, y = self.root.winfo_pointerxy()
@@ -12257,7 +12468,11 @@ class App(AppCloudMixin):
             def over(w):
                 return w.winfo_rootx() - 4 <= x < w.winfo_rootx() + w.winfo_width() + 4 and w.winfo_rooty() - 6 <= y < w.winfo_rooty() + w.winfo_height() + 6
             inside = over(p.w) or any(over(c) for c in self.menu_chips.values())
-        except (tk.TclError, AttributeError):
+            if dbg:
+                print("watch", x, y, "menu", p.w.winfo_rootx(), p.w.winfo_rooty(), p.w.winfo_width(), p.w.winfo_height(), "inside", inside, flush=True)
+        except (tk.TclError, AttributeError) as ex:
+            if dbg:
+                print("watch error", repr(ex), flush=True)
             return
         if not inside:                            # left the bar and the menu: close right away
             self.close_popup()
@@ -13552,9 +13767,15 @@ class App(AppCloudMixin):
     def update_problems_syntax(self, ed):
         if ed not in self.editors:
             return
+        lst = []
         if ed.syn_line:
-            self.diags_syntax[ed] = dict(kind="error", path=ed.path or ed.title(), line=ed.syn_line, col=1, ed=ed,
-                                         msg=re.sub(r"\s*\(line \d+\)$", "", ed.syn_msg))
+            lst.append(dict(kind="error", path=ed.path or ed.title(), line=ed.syn_line, col=1, ed=ed,
+                            msg=re.sub(r"\s*\(line \d+\)$", "", ed.syn_msg)))
+        for ln, c0, c1, kind, msg in getattr(ed, "lint", []):
+            if kind != "hint":
+                lst.append(dict(kind="error" if kind == "error" else "warning", path=ed.path or ed.title(), line=ln, col=c0 + 1, ed=ed, msg=msg))
+        if lst:
+            self.diags_syntax[ed] = lst
         else:
             self.diags_syntax.pop(ed, None)
         self._sched_problems()
@@ -13565,7 +13786,7 @@ class App(AppCloudMixin):
 
     def refresh_problems(self):
         self._prob_job = None
-        diags = list(self.diags_run) + list(self.diags_syntax.values())
+        diags = list(self.diags_run) + [d for v in self.diags_syntax.values() for d in (v if isinstance(v, list) else [v])]
         errs = sum(1 for d in diags if d["kind"] == "error")
         warns = len(diags) - errs
         if self._built("bottom"):
