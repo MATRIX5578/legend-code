@@ -4,11 +4,20 @@ src = open(os.path.join(os.path.dirname(__file__), "legend_code_main.py"), encod
 g = {"__name__": "lc_ci"}
 exec(compile(src, "legend_code_main.py", "exec"), g)
 ok = True
-for kind in ("platformer", "topdown", "empty", "scripted", "features"):
+for kind in ("platformer", "topdown", "empty", "scripted", "features", "maze3d", "sheets"):
     d = tempfile.mkdtemp()
     for sub in ("scenes", "scripts", "assets", ".legend"):
         os.makedirs(os.path.join(d, sub))
-    scene = g["engine_template"]("platformer" if kind in ("scripted", "features") else kind)
+    scene = g["engine_template"]("platformer" if kind in ("scripted", "features", "sheets") else kind)
+    if kind == "sheets":                                          # a 4-frame sprite sheet on the player and the coins
+        import pygame
+        sh = pygame.Surface((64, 16), pygame.SRCALPHA)
+        for i in range(4):
+            sh.fill((60 * i, 200, 255 - 60 * i, 255), (i * 16, 0, 16, 16))
+        pygame.image.save(sh, os.path.join(d, "assets", "sheet.png"))
+        for n in scene["nodes"]:
+            if n["type"] in ("Player", "Coin"):
+                n["image"] = "assets/sheet.png"; n["props"]["frames"] = 4; n["props"]["fps"] = 10
     if kind == "features":
         T = g["ENGINE_TYPES"]
         def node(t, x, y, **p):
@@ -35,7 +44,7 @@ for kind in ("platformer", "topdown", "empty", "scripted", "features"):
         print(out[-2000:])
     else:
         res = json.loads(line.split(" ", 1)[1])
-        if kind == "platformer" and res["player"][0] < 300:
+        if kind in ("platformer", "sheets") and res["player"][0] < 300:
             print("player did not move right"); ok = False
         if kind == "scripted" and res["vars"].get("t", 0) < 100:
             print("script on_update did not run"); ok = False
