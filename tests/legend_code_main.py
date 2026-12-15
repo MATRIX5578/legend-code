@@ -834,7 +834,8 @@ def lg_rect(c, x1, y1, x2, y2, r, th, tint=None, tint_a=0.0, k=0.0, m=None, lift
     if x2 - x1 < 4 or y2 - y1 < 4:
         return
     m = int(m if m is not None else 8)
-    img = lg_photo(x2 - x1, y2 - y1, r, th["dark"], tint, tint_a, wall, ox, oy, round(k * 4) / 4.0, m, round(lift * 4) / 4.0)
+    # few distinct states -> few renders (each costs a few ms): hover glow in halves, tint in steps of 0.05
+    img = lg_photo(x2 - x1, y2 - y1, r, th["dark"], tint, round(tint_a * 20) / 20.0, wall, ox, oy, round(k * 2) / 2.0, m, round(lift * 2) / 2.0)
     if not hasattr(c, "_imgs"):
         c._imgs = []
     c._imgs.append(img)
@@ -7468,14 +7469,14 @@ class CardStrip(tk.Canvas):
             self.create_text(x0 + 16, y0 + 94, text=visual(K(tr(hint))), anchor="w", fill=fz(th["muted"]), font=f_s)
         if warm and getattr(self, "_warm_key", None) != (wall.key, tuple(warm)):
             self._warm_key = (wall.key, tuple(warm))             # render the hover states ahead, one per idle moment
-            jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.25, .5, .75, 1.0)]
+            jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.5, 1.0)]
 
             def step(dark=th["dark"]):
                 if jobs and self._warm_key[0] == wall.key:
                     w_, h_, ox_, oy_, q = jobs.pop(0)
                     lg_photo(w_, h_, R(16), dark, None, 0.0, wall, ox_, oy_, q, 10, q)
-                    self.after(15, step)
-            self.after(300, step)
+                    self.after(90, step)
+            self.after(2500, step)
 
     retheme = paint
 

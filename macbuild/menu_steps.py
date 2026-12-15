@@ -23,13 +23,13 @@ def run():
     try:
         app.root.geometry("1100x700+0+0"); pump(1.5)
         ed = app.cur.text if app.cur else app.root
-        ex, ey = ed.winfo_rootx() + 300, ed.winfo_rooty() + 250
+        ex, ey = ed.winfo_rootx() + 700, ed.winfo_rooty() + 300
         st("start")
         chip = app.menu_chips["File"]
         mouse("move", chip.winfo_rootx() + 10, chip.winfo_rooty() + 8); pump(0.6); st("A hover File"); shot("a1")
         mouse("move", ex, ey); pump(1.0); st("A moved away"); shot("a2")
         chip = app.menu_chips["View"]
-        mouse("click", chip.winfo_rootx() + 10, chip.winfo_rooty() + 8); pump(0.6); st("B clicked View")
+        mouse("move", chip.winfo_rootx() + 10, chip.winfo_rooty() + 8); pump(0.1); mouse("click", chip.winfo_rootx() + 10, chip.winfo_rooty() + 8); pump(0.6); st("B clicked View")
         mouse("move", ex, ey); pump(1.0); st("B moved away")
         mouse("click", ex, ey); pump(0.8); st("B clicked editor"); shot("b")
         mouse("click", chip.winfo_rootx() + 10, chip.winfo_rooty() + 8); pump(0.6); st("C clicked View")
