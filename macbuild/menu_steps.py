@@ -21,7 +21,12 @@ def tops():
 def st(tag): print(tag, "| popup:", app.popup is not None, "| toplevels:", tops(), flush=True)
 def run():
     try:
-        app.root.geometry("1100x700+0+0"); pump(1.5)
+        app.root.geometry("1100x700+0+0"); pump(1.0)
+        subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose unix id is %d) to true' % os.getpid()]); pump(1.0)
+        _orig = app.open_menu
+        def _om(n, c):
+            print("open_menu", n, "popup before:", app.popup is not None, flush=True); r = _orig(n, c); print("  after:", app.popup is not None, flush=True); return r
+        app.open_menu = _om
         ed = app.cur.text if app.cur else app.root
         ex, ey = ed.winfo_rootx() + 700, ed.winfo_rooty() + 300
         st("start")
