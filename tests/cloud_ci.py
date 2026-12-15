@@ -72,4 +72,28 @@ pid = A._http("POST", "/rest/v1/community_posts", {"user_id": A.uid, "kind": "th
 B._http("POST", "/rest/v1/rpc/post_downloaded", {"p": pid})
 assert B._http("GET", "/rest/v1/community_posts?id=eq.%d&select=downloads" % pid)[0]["downloads"] == 1
 A._http("DELETE", "/rest/v1/community_posts?id=eq.%d" % pid); print("posts ok")
+cid = A.create_room("CI class", "python", "class")
+code = [r for r in A.rooms() if r["id"] == cid][0]["join_code"]; print("class code", code)
+jb = B._http("POST", "/rest/v1/rpc/join_room", {"code": code.lower()}); assert jb["kind"] == "class"
+jc = C._http("POST", "/rest/v1/rpc/join_room", {"code": code}); print("two students joined")
+B._http("POST", "/rest/v1/room_files", {"room_id": cid, "path": "students/%s.py" % B.uid, "content": "b's secret", "rev": 0})
+C._http("POST", "/rest/v1/room_files", {"room_id": cid, "path": "students/%s.py" % C.uid, "content": "c's work", "rev": 0})
+seen_by_c = [r["path"] for r in C._http("GET", "/rest/v1/room_files?room_id=eq.%s&select=path" % cid)]
+assert "students/%s.py" % B.uid not in seen_by_c and "task.py" in seen_by_c, seen_by_c
+try:
+    C._http("POST", "/rest/v1/room_files", {"room_id": cid, "path": "students/%s.py" % B.uid + "x", "content": "hack", "rev": 0}); print("STUDENT WROTE INTO ANOTHER FILE (bad)"); sys.exit(1)
+except g["CloudError"]:
+    pass
+assert not C._http("PATCH", "/rest/v1/room_files?room_id=eq.%s&path=eq.task.py" % cid, {"content": "hacked"}, prefer="return=representation"), "student edited the task"
+seen_by_t = [r["path"] for r in A._http("GET", "/rest/v1/room_files?room_id=eq.%s&select=path" % cid)]
+assert len([p for p in seen_by_t if p.startswith("students/")]) == 2
+print("students only see the task and their own file; the teacher sees all")
+A._http("PATCH", "/rest/v1/rooms?id=eq.%s" % cid, {"locked": True})
+D = g["Cloud"](dummy); D._save = lambda: None
+D.sign_up("legendci.%sd@gmail.com" % tag, "Ci-pass-%s4" % tag, "ci_%sd" % tag)
+try:
+    D._http("POST", "/rest/v1/rpc/join_room", {"code": code}); print("JOINED A LOCKED CLASS (bad)"); sys.exit(1)
+except g["CloudError"] as e:
+    print("locked class refuses new students:", str(e)[:40])
+A.leave_room(cid, True)
 print("CLOUD CI PASSED")
