@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 42                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 43                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -3810,6 +3810,51 @@ STR_FR = {
     "Code. Build. Create.": "Code. Construis. Crée.", "Assistant": "Assistant", "Play": "Jouer", "Back to code": "Retour au code",
     "Automatic updates": "Mises à jour automatiques", "Beta updates": "Versions bêta", "Live error checking": "Erreurs en direct",
 }
+
+
+def build_app(py, name, source, out, data_dir=None, windowed=False, needs=(), data_as="project", progress=None):
+    """Turn a Python program (or a Legend Engine game) into a stand-alone app with PyInstaller. Returns the app's path."""
+    import tempfile
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    say = progress or (lambda m: None)
+    tmp = tempfile.mkdtemp(prefix="lc_export_")
+    main = os.path.join(tmp, re.sub(r"\W", "_", name) + ".py")
+    with open(main, "w", encoding="utf-8") as f:
+        f.write(source)
+    r = subprocess.run([py, "-c", "import PyInstaller"], capture_output=True, creationflags=flags)
+    if r.returncode != 0 or needs:
+        say(_A("Getting the app builder (one time, needs internet)…", "يجهز أداة البناء (مرة وحدة، يحتاج إنترنت)…"))
+        r = subprocess.run([py, "-m", "pip", "install", "--user", "--prefer-binary", "pyinstaller"] + list(needs), capture_output=True,
+                           text=True, timeout=900, creationflags=flags)
+        if r.returncode != 0:
+            r = subprocess.run([py, "-m", "pip", "install", "--prefer-binary", "pyinstaller"] + list(needs), capture_output=True,
+                               text=True, timeout=900, creationflags=flags)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip() else "pip failed")
+    say(_A("Building %s - this takes a minute or two…", "يبني %s - ياخذ دقيقة أو دقيقتين…") % name)
+    os.makedirs(out, exist_ok=True)
+    cmd = [py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--name", name, "--distpath", out,
+           "--workpath", os.path.join(tmp, "build"), "--specpath", tmp]
+    if windowed:
+        cmd.append("--windowed")
+    if data_dir and os.path.isdir(data_dir) and data_as:
+        for fn in os.listdir(data_dir):
+            if fn in (".legend", "__pycache__", "build", "dist") or fn.startswith("."):
+                continue
+            p = os.path.join(data_dir, fn)
+            if os.path.isfile(p) and os.path.getsize(p) > 50_000_000:
+                continue
+            dest = data_as if os.path.isfile(p) else os.path.join(data_as, fn)
+            cmd += ["--add-data", "%s%s%s" % (p, os.pathsep, dest)]
+    cmd.append(main)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=tmp, creationflags=flags)
+    shutil.rmtree(tmp, ignore_errors=True)
+    if r.returncode != 0:
+        raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-1][:240])
+    for cand in (name + ".app", name + ".exe", name):
+        if os.path.exists(os.path.join(out, cand)):
+            return os.path.join(out, cand)
+    return out
 
 
 def pane_shown(paned, w):
@@ -8246,7 +8291,7 @@ ACADEMY_TOPICS = {
             "Structs", "Maps", "Prime numbers", "Classes", "Binary search"],
 }
 STR_AR.update({
-    "Classroom": "الفصل", "Debug": "تنقيح (Debug)", "Toggle breakpoint": "نقطة توقف", "Split editor": "تقسيم الشاشة", "Custom shortcuts": "تخصيص الاختصارات",
+    "Export as an app (.exe / .app)": "صدّر كتطبيق (.exe / .app)", "Classroom": "الفصل", "Debug": "تنقيح (Debug)", "Toggle breakpoint": "نقطة توقف", "Split editor": "تقسيم الشاشة", "Custom shortcuts": "تخصيص الاختصارات",
     "Community": "المجتمع", "Daily challenge": "التحدي اليومي", "Theme editor": "محرر الثيمات", "Source control (Git)": "التحكم بالنسخ (Git)",
     "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "File history…": "سجل النسخ…", "Restart Legend Code": "إعادة تشغيل البرنامج",
     "Live preview (HTML / Markdown)": "معاينة مباشرة (HTML / Markdown)", "Take the tour again": "الجولة التعريفية",
@@ -8926,11 +8971,19 @@ def color(c, default=(200, 200, 200)):
         return default
 
 
-def image(path, w, h, flip=False, pixel=False, tile=0):
-    key = (path, int(w), int(h), flip, pixel, tile)
+SHEETS = {}
+
+
+def image(path, w, h, flip=False, pixel=False, tile=0, frames=1, frame=0):
+    key = (path, int(w), int(h), flip, pixel, tile, frames, frame)
     if key not in IMG_CACHE:
         try:
-            img = pygame.image.load(os.path.join(PROJ, path)).convert_alpha()
+            if path not in SHEETS:
+                SHEETS[path] = pygame.image.load(os.path.join(PROJ, path)).convert_alpha()
+            img = SHEETS[path]
+            if frames > 1:                             # a sprite sheet: frames side by side, take one
+                fw = max(1, img.get_width() // frames)
+                img = img.subsurface((fw * (frame % frames), 0, fw, img.get_height())).copy()
             scale = pygame.transform.scale if pixel else pygame.transform.smoothscale
             if tile:                                   # repeat the texture across the whole size (ground, walls)
                 t = scale(img, (int(tile), int(tile)))
@@ -9104,7 +9157,15 @@ class Game:
                 speed = float(n.p.get("speed", 260))
                 left = k[pygame.K_LEFT] or k[pygame.K_a]
                 right = k[pygame.K_RIGHT] or k[pygame.K_d]
-                if n.p.get("mode", "platformer") == "topdown":
+                if n.p.get("mode", "platformer") == "fps":         # first person: turn with left/right, walk with up/down
+                    up = k[pygame.K_UP] or k[pygame.K_w]
+                    down = k[pygame.K_DOWN] or k[pygame.K_s]
+                    n.ang = getattr(n, "ang", float(n.p.get("angle", 0))) + (right - left) * 2.6 * dt
+                    step = (up - down) * speed * dt
+                    self.move_collide(n, math.cos(n.ang) * step, 0)
+                    self.move_collide(n, 0, math.sin(n.ang) * step)
+                    n.vx = n.vy = step / max(dt, 1e-6) * 0.01
+                elif n.p.get("mode", "platformer") == "topdown":
                     up = k[pygame.K_UP] or k[pygame.K_w]
                     down = k[pygame.K_DOWN] or k[pygame.K_s]
                     vx, vy = (right - left) * speed, (down - up) * speed
@@ -9210,10 +9271,74 @@ class Game:
         if lives <= 0:
             self.lose()
 
+    def draw3d(self, pl):
+        """Simple 3D: a ray caster. Solids become walls, everything else stands up as a sprite; the level is still the 2D scene."""
+        cx, cy = pl.x + pl.w / 2, pl.y + pl.h / 2
+        ang = getattr(pl, "ang", float(pl.p.get("angle", 0)))
+        sky = color(S.get("sky", "#6fa8dc"), (111, 168, 220))
+        floor = color(S.get("floor", "#3b4a32"), (59, 74, 50))
+        screen.fill(sky, (0, 0, W, H // 2))
+        screen.fill(floor, (0, H // 2, W, H - H // 2))
+        fov, cols = 1.05, W // 4
+        walls = [(o.x, o.y, o.x + o.w, o.y + o.h, color(o.color, (90, 100, 120))) for o in self.solids()]
+        zbuf = []
+        for c in range(cols):
+            a = ang + (c / cols - 0.5) * fov
+            dx, dy = math.cos(a), math.sin(a)
+            best, col, side = 1e9, None, 0
+            for (x0, y0, x1, y1, wc) in walls:                 # ray vs rectangle (slab method)
+                tx0, tx1 = ((x0 - cx) / dx, (x1 - cx) / dx) if dx else ((-1e9, 1e9) if x0 <= cx <= x1 else (1e9, -1e9))
+                ty0, ty1 = ((y0 - cy) / dy, (y1 - cy) / dy) if dy else ((-1e9, 1e9) if y0 <= cy <= y1 else (1e9, -1e9))
+                tmin = max(min(tx0, tx1), min(ty0, ty1))
+                tmax = min(max(tx0, tx1), max(ty0, ty1))
+                if tmax >= max(tmin, 0) and 0 < tmin < best:
+                    best, col, side = tmin, wc, 0 if min(tx0, tx1) > min(ty0, ty1) else 1
+            dist = best * math.cos(a - ang)
+            zbuf.append(dist)
+            if col is not None and best < 1e8:
+                hgt = min(H * 3, 40 * H / max(dist, 1))
+                k = max(0.25, 1 - dist / 1800) * (0.82 if side else 1.0)
+                pygame.draw.rect(screen, (int(col[0] * k), int(col[1] * k), int(col[2] * k)), (c * 4, H / 2 - hgt / 2, 4, hgt))
+        sprites = []
+        for n in self.nodes:
+            if n is pl or not n.visible or n.type in ("Solid", "Camera", "Text", "Player") or n.type == "Mover":
+                continue
+            sx, sy = n.x + n.w / 2 - cx, n.y + n.h / 2 - cy
+            d = math.hypot(sx, sy)
+            rel = (math.atan2(sy, sx) - ang + math.pi) % (2 * math.pi) - math.pi
+            if abs(rel) < fov * 0.7 and d > 8:
+                sprites.append((d, rel, n))
+        for d, rel, n in sorted(sprites, key=lambda s_: -s_[0]):
+            dist = d * math.cos(rel)
+            size = max(2, min(H * 2, 40 * H / max(dist, 1) * max(n.w, n.h) / 48))
+            x = (rel / fov + 0.5) * W - size / 2
+            y = H / 2 - size / 2 + size * 0.15
+            colx = int((x + size / 2) // 4)
+            if 0 <= colx < len(zbuf) and zbuf[colx] < dist:
+                continue                                        # hidden behind a wall
+            img = image(n.image, size, size, False, n.p.get("pixel", False)) if n.image else None
+            if img:
+                screen.blit(img, (x, y))
+            else:
+                pygame.draw.ellipse(screen, color(n.color, (240, 200, 80)), (x, y, size, size))
+        # mini map
+        mm = 0.08
+        ox, oy = W - 10 - 160, 10
+        pygame.draw.rect(screen, (0, 0, 0), (ox - 4, oy - 4, 168, 128))
+        for (x0, y0, x1, y1, wc) in walls:
+            pygame.draw.rect(screen, wc, (ox + x0 * mm, oy + y0 * mm, max(1, (x1 - x0) * mm), max(1, (y1 - y0) * mm)))
+        pygame.draw.circle(screen, (255, 230, 120), (int(ox + cx * mm), int(oy + cy * mm)), 3)
+        pygame.draw.line(screen, (255, 230, 120), (ox + cx * mm, oy + cy * mm), (ox + cx * mm + math.cos(ang) * 10, oy + cy * mm + math.sin(ang) * 10))
+
     def draw(self):
         screen.fill(self.bg)
         cx, cy = self.cam
-        for n in sorted(self.nodes, key=lambda n: float(n.d.get("z", 0))):
+        fp = [p for p in self.find_all("Player") if p.p.get("mode") == "fps"]
+        draw_nodes = self.nodes
+        if fp:
+            self.draw3d(fp[0])
+            draw_nodes = [n for n in self.nodes if n.type == "Text"]
+        for n in sorted(draw_nodes, key=lambda n: float(n.d.get("z", 0))):
             if not n.visible or n.type == "Camera":
                 continue
             fixed = n.type == "Text" and n.p.get("hud", True)
@@ -9226,7 +9351,12 @@ class Game:
                     txt = txt.replace("{%s}" % k2, str(v))
                 screen.blit(font(int(n.p.get("size", 32))).render(txt, True, color(n.color, (255, 255, 255))), (x, y))
                 continue
-            img = image(n.image, n.w, n.h, n.flip, n.p.get("pixel", False), float(n.p.get("tile", 0) or 0)) if n.image else None
+            frames = max(1, int(n.p.get("frames", 1) or 1))
+            fr = 0
+            if frames > 1:
+                moving = abs(getattr(n, "vx", 0) or 0) > 1 or abs(getattr(n, "vy", 0) or 0) > 1 or n.type not in ("Player", "Enemy")
+                fr = int(self.t * float(n.p.get("fps", 8) or 8)) if moving or n.p.get("loop_always") else 0
+            img = image(n.image, n.w, n.h, n.flip, n.p.get("pixel", False), float(n.p.get("tile", 0) or 0), frames, fr) if n.image else None
             if img:
                 screen.blit(img, (x, y))
             elif n.type in ("Coin", "Pickup"):
@@ -9261,6 +9391,8 @@ class AutoKeys:
         self.f, self.mode = frame, mode
 
     def __getitem__(self, k):
+        if self.mode == "fps":
+            return k in (pygame.K_UP, pygame.K_w) or (k == pygame.K_RIGHT and (self.f // 40) % 3 == 0)
         if self.mode == "topdown":
             return k == (pygame.K_RIGHT if (self.f // 90) % 2 == 0 else pygame.K_DOWN)
         return k == pygame.K_RIGHT
@@ -9277,6 +9409,9 @@ def main():
             frame += 1
             dt = 1 / 60.0
             if frame >= AUTO:
+                if os.environ.get("LEGEND_SHOT"):
+                    game.draw()
+                    pygame.image.save(screen, os.environ["LEGEND_SHOT"])
                 pl = game.find_all("Player")
                 print("AUTOPLAY_DONE " + json.dumps(dict(score=game.score, won=game.won, lost=game.lost, nodes=len(game.nodes),
                                                          player=[round(pl[0].x), round(pl[0].y)] if pl else None, vars=game.vars)))
@@ -9295,7 +9430,7 @@ def main():
                         game.call(n, "on_start")
                     continue
                 for pl in game.find_all("Player"):
-                    if e.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w) and pl.p.get("mode", "platformer") != "topdown" and pl.on_ground:
+                    if e.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w) and pl.p.get("mode", "platformer") not in ("topdown", "fps") and pl.on_ground:
                         pl.vy = -float(pl.p.get("jump", 620))
                         if pl.p.get("jump_sound"):
                             game.play(pl.p["jump_sound"])
@@ -9305,7 +9440,7 @@ def main():
             if AUTO:
                 pygame.key.get_pressed = (lambda f=frame, m=(game.find_all("Player")[0].p.get("mode", "platformer") if game.find_all("Player") else ""): AutoKeys(f, m))
                 for pl in game.find_all("Player"):
-                    if frame % 45 == 0 and pl.on_ground and pl.p.get("mode", "platformer") != "topdown":
+                    if frame % 45 == 0 and pl.on_ground and pl.p.get("mode", "platformer") not in ("topdown", "fps"):
                         pl.vy = -float(pl.p.get("jump", 620))
             game.update(dt)
         game.draw()
@@ -9456,6 +9591,83 @@ def _hero(skin, shirt, pants, hair, cape=None):
     P.rect(5, 12, 7, 15, pants)
     P.rect(8, 12, 10, 15, pants)
     return P
+
+
+class Sheet:
+    """A sprite sheet: several Pix frames saved side by side in one PNG (the engine plays them as an animation)."""
+
+    def __init__(self, frames):
+        self.frames = frames
+
+    def save(self, path, scale=2):
+        n = self.frames[0].n * scale
+        img = tk.PhotoImage(width=n * len(self.frames), height=n)
+        for i, P in enumerate(self.frames):
+            for (x, y), c in P.g.items():
+                img.put(c, to=(i * n + x * scale, y * scale, i * n + (x + 1) * scale, (y + 1) * scale))
+        img.write(path, format="png")
+
+
+def _hero_walk(skin="#ffcc80", shirt="#1e88e5", pants="#37474f", hair="#5d4037"):
+    frames = []
+    for k in range(4):
+        P = Pix()
+        bob = 1 if k in (1, 3) else 0
+        P.rect(5, 1 + bob, 10, 3 + bob, hair)
+        P.rect(5, 3 + bob, 10, 6 + bob, skin)
+        P.p(9, 4 + bob, "#1b1b1b")
+        P.rect(4, 7 + bob, 11, 11, shirt)
+        arm = (-1, 0, 1, 0)[k]
+        P.rect(2, 8 + arm + bob, 3, 10 + arm, skin)
+        P.rect(12, 8 - arm + bob, 13, 10 - arm, skin)
+        step = (-2, 0, 2, 0)[k]
+        P.rect(5 + step // 2, 12, 7 + step // 2, 15, pants)
+        P.rect(8 - step // 2, 12, 10 - step // 2, 15, pants)
+        frames.append(P)
+    return Sheet(frames)
+
+
+def _coin_spin(c="#f2b84b", d="#c98a1b"):
+    frames = []
+    for sx in (1.0, 0.65, 0.22, 0.65):
+        P = Pix()
+        P.disc(8, 8, 6.5, d, sx, 1.0)
+        P.disc(8, 8, 5.2, c, sx, 1.0)
+        if sx > 0.5:
+            P.rect(7, 5, 8, 10, d)
+            P.p(int(8 - 3 * sx), 5, "#fff3c4")
+        frames.append(P)
+    return Sheet(frames)
+
+
+def _slime_bounce(body="#66bb6a", dark="#388e3c"):
+    frames = []
+    for sy in (0.8, 0.95, 1.1, 0.95):
+        P = Pix()
+        P.disc(8, 16 - 6.5 * sy, 6.5, body, 1.0 + (0.8 - sy) * 0.6, sy)
+        P.rect(2, 13, 13, 15, body)
+        P.rect(2, 15, 13, 15, dark)
+        ey = int(16 - 8 * sy)
+        P.rect(4, ey, 6, ey + 2, "#ffffff")
+        P.rect(9, ey, 11, ey + 2, "#ffffff")
+        P.p(5, ey + 1, "#1b1b1b")
+        P.p(10, ey + 1, "#1b1b1b")
+        frames.append(P)
+    return Sheet(frames)
+
+
+def _flame():
+    frames = []
+    for k in range(4):
+        P = Pix()
+        w = (4.6, 4.0, 4.9, 4.3)[k]
+        top = (3, 2, 4, 2)[k]
+        P.disc(8, 11, w, "#ff7043", 1.0, 1.15)
+        P.disc(8, 11.5, w * 0.62, "#ffca28", 1.0, 1.1)
+        P.rect(7, top, 8, 8, "#ff7043")
+        P.disc(8, 12.5, w * 0.3, "#fff8e1")
+        frames.append(P)
+    return Sheet(frames)
 
 
 def _coin(c="#f2b84b", d="#c98a1b"):
@@ -9659,6 +9871,10 @@ LIBRARY = [
     ("Robot hero", "Characters", "Player", (40, 52), lambda: _robot("#4fc3f7", "#0277bd", "#ffeb3b"), dict()),
     ("Top-down hero", "Characters", "Player", (36, 36), lambda: _hero("#ffcc80", "#8e24aa", "#4a148c", "#3e2723"), dict(mode="topdown")),
     ("Coin", "Items", "Coin", (24, 24), _coin, dict()),
+    ("Spinning coin", "Items", "Coin", (24, 24), _coin_spin, dict(frames=4, fps=8)),
+    ("Hero (walking)", "Characters", "Player", (40, 52), _hero_walk, dict(frames=4, fps=10)),
+    ("Bouncing slime", "Enemies", "Enemy", (40, 32), _slime_bounce, dict(frames=4, fps=6)),
+    ("Fire", "Decor", "Sprite", (32, 32), _flame, dict(frames=4, fps=10)),
     ("Gem", "Items", "Pickup", (28, 24), lambda: _gem("#29b6f6", "#0277bd", "#b3e5fc"), dict(kind="gem", value=5)),
     ("Ruby", "Items", "Pickup", (28, 24), lambda: _gem("#ef5350", "#b71c1c", "#ffcdd2"), dict(kind="gem", value=10)),
     ("Star", "Items", "Pickup", (30, 28), _star, dict(kind="gem", value=20)),
@@ -9683,6 +9899,16 @@ LIB_CATS = ["All", "Ground", "Walls", "Characters", "Enemies", "Items", "Hazards
 
 def lib_slug(name):
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def first_frame(img, frames):
+    """Frame 1 of a sprite sheet (for the editor's previews)."""
+    if frames <= 1:
+        return img
+    fw = max(1, img.width() // frames)
+    out = tk.PhotoImage(width=fw, height=img.height())
+    out.tk.call(out, "copy", img, "-from", 0, 0, fw, img.height())
+    return out
 
 
 def ensure_library():
@@ -9781,6 +10007,32 @@ def engine_template(kind):
         add("Enemy", 700, 400, name="Bat", gravity=False, stompable=False, range=120)
         add("Text", 40, 36, name="Score", text="Coins: {score}")
         return dict(bg="#22301f", gravity=0, camera_follow=False, nodes=N)
+    if kind == "maze3d":                                       # simple 3D: the same 2D level, seen in first person
+        M = ["##########",
+             "#P...#..C#",
+             "#.##.#.#.#",
+             "#.#..C.#.#",
+             "#.#.####.#",
+             "#C#....#G#",
+             "#.####.#.#",
+             "#....C...#",
+             "##########"]
+        cell = 96
+        k = 0
+        for r, row in enumerate(M):
+            for c, ch in enumerate(row):
+                x, y = c * cell, r * cell
+                if ch == "#":
+                    k += 1
+                    add("Solid", x, y, w=cell, h=cell, name="Wall %d" % k, color=("#7e57c2", "#5c6bc0", "#26a69a")[(r + c) % 3])
+                elif ch == "P":
+                    add("Player", x + 30, y + 30, w=36, h=36, mode="fps", speed=220, angle=0.0)
+                elif ch == "C":
+                    add("Coin", x + 36, y + 36, name="Coin %d" % (k + r * 10 + c), w=24, h=24)
+                elif ch == "G":
+                    add("Goal", x + 24, y + 16, name="Exit", w=48, h=64)
+        add("Text", 16, 12, name="Score", text="Coins: {score}  -  find the exit (arrows / WASD)")
+        return dict(bg="#20222c", gravity=0, camera_follow=False, sky="#6fa8dc", floor="#3b4a32", nodes=N)
     add("Text", 40, 40, name="Title", text="My game", size=48)
     return dict(bg="#1b1f2a", gravity=1800, nodes=N)
 
@@ -9826,7 +10078,8 @@ class EngineView:
         self.title_l.pack(side="left")
         right = tk.Frame(top, bg=dock)
         right.pack(side="right", padx=8)
-        for txt, cmd in (("Save", lambda: self.save(True)), ("Open…", self.open_dialog), ("New game", self.new_dialog)):
+        for txt, cmd in (("Save", lambda: self.save(True)), ("Open…", self.open_dialog), ("New game", self.new_dialog),
+                         (_A("Export app", "صدّر كتطبيق"), self.export_app), (_A("Publish", "انشر"), self.app._publish_game), ("✦ AI", self.ai_help)):
             Btn(right, txt, cmd, kind="ghost", role="panel", height=30, padx=10).pack(side="right", padx=2, pady=10)
         self.stop_b = Btn(right, "Stop", self.stop, icon="stop", kind="danger", role="panel", height=30, padx=10)
         self.stop_b.pack(side="right", padx=(4, 10), pady=10)
@@ -9999,11 +10252,139 @@ class EngineView:
         m = tk.Menu(self.root, tearoff=0, bg=th["pop"], fg=th["fg"], activebackground=th["accent"], activeforeground="#ffffff", bd=0)
         for t in ENGINE_TYPES:
             m.add_command(label="%s   —  %s" % (t, tr(ENGINE_HINT.get(t, ""))), command=lambda t=t: self.add_node(t))
+        m.add_separator()
+        m.add_command(label=_A("Animated sprite from a sprite sheet…", "شكل متحرك من صورة إطارات…"), command=self.import_sheet)
         b = self.add_menu_b
         try:
             m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
         finally:
             m.grab_release()
+
+    # ---------- sprite sheet import ----------
+    def import_sheet(self):
+        if not self.proj:
+            return
+        p = filedialog.askopenfilename(parent=self.root, title=tr("Pick a sprite sheet (frames side by side)"),
+                                       filetypes=[("PNG", "*.png"), ("GIF", "*.gif")])
+        if not p:
+            return
+
+        def go(v):
+            try:
+                frames = max(1, min(64, int(v.get("frames") or 1)))
+                fps = max(1, min(60, int(v.get("fps") or 8)))
+            except ValueError:
+                frames, fps = 1, 8
+            name = os.path.basename(p)
+            dst = os.path.join(self.proj, "assets", name)
+            try:
+                if os.path.abspath(p) != os.path.abspath(dst):
+                    shutil.copy(p, dst)
+                img = tk.PhotoImage(file=dst)
+                w, h = max(8, img.width() // frames), max(8, img.height())
+            except (OSError, tk.TclError) as e:
+                self.app.toast(str(e)[:120], "error")
+                return
+            self.add_node("Sprite", name=os.path.splitext(name)[0], w=w * 2 if w < 40 else w, h=h * 2 if h < 40 else h,
+                          image="assets/" + name, props=dict(frames=frames, fps=fps, pixel=True))
+            self.app.toast(_A("Animated sprite added - change Frames / FPS in the Inspector", "انضاف الشكل المتحرك - غيّر Frames و FPS من الخصائص"), "success", 3500)
+        self.app._ask(_A("Sprite sheet", "صورة متحركة"), [("frames", _A("How many frames are in the picture (side by side)?", "كم إطار في الصورة (جنب بعض)؟"), "4", False),
+                                                          ("fps", _A("Frames per second", "سرعة الحركة (إطار في الثانية)"), "8", False)], _A("Add", "أضف"), go)
+
+    # ---------- export as an app ----------
+    def export_app(self):
+        if not self.proj:
+            return
+        self.save()
+        name = re.sub(r"[^\w\- ]", "", self.P.get("name", "Game")).strip() or "Game"
+        runtime = ENGINE_RUNTIME.replace("PROJ = sys.argv[1]", "PROJ = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'project')", 1)
+        self.app.export_program(name, runtime, data_dir=self.proj, windowed=True, needs=["pygame-ce"])
+
+    # ---------- AI inside the engine ----------
+    def ai_help(self):
+        if not self.proj:
+            return
+        n = self.node(self.sel)
+
+        def go(v):
+            want = v.get("want", "").strip()
+            if not want:
+                return
+            if v.get("mode") == "script" and n:
+                self._ai_script(n, want)
+            else:
+                self._ai_level(want)
+        what = _A("Selected: %s - write 'script' to give it a behaviour, or leave 'level' to build the scene.",
+                  "المحدد: %s - اكتب 'script' عشان تعطيه سلوك، أو خلها 'level' يبني لك المرحلة.") % (n["name"] if n else "-")
+        self.app._ask(_A("Ask the AI", "اسأل الذكاء الاصطناعي"), [("want", _A("What do you want? (e.g. 'add 5 coins in an arc and two bats' or 'make it jump twice')",
+                                                                             "وش تبي؟ (مثلاً 'ضف 5 عملات على شكل قوس وخفاشين' أو 'خله ينط مرتين')"), "", True),
+                                                                  ("mode", what, "script" if n and n["type"] != "Solid" else "level", False)],
+                      _A("Go", "يلا"), go)
+
+    def _ai_level(self, want):
+        nodes = [{k: n.get(k) for k in ("type", "name", "x", "y", "w", "h")} for n in self.nodes()][:60]
+        types = {t: d["props"] for t, d in ENGINE_TYPES.items()}
+        prompt = ("You edit a 2D game scene for Legend Engine. Node types and their props: %s.\nCurrent nodes: %s\nWorld: x grows right, y grows DOWN, "
+                  "ground is usually near y=480, screen is %dx%d.\nRequest: %s\nReply with ONLY a JSON list of NEW nodes to add, each "
+                  '{"type":..., "name":..., "x":..., "y":..., "w":..., "h":..., "props":{...}}. No prose.') % (
+            json.dumps(types), json.dumps(nodes), int(self.P.get("width", 960)), int(self.P.get("height", 540)), want)
+        buf = []
+        self.log(_A("AI is building…", "الذكاء الاصطناعي يبني…"))
+
+        def done():
+            txt = "".join(buf)
+            m = re.search(r"\[.*\]", txt, re.S)
+            try:
+                items = json.loads(m.group(0)) if m else []
+            except ValueError:
+                items = []
+            added = 0
+            self.changed()
+            for it in items[:60]:
+                t = it.get("type")
+                if t not in ENGINE_TYPES:
+                    continue
+                d = ENGINE_TYPES[t]
+                nid = max([x.get("id", 0) for x in self.nodes()] + [0]) + 1
+                self.nodes().append(dict(id=nid, type=t, name=str(it.get("name") or t)[:40], x=float(it.get("x", 100)), y=float(it.get("y", 100)),
+                                         w=float(it.get("w", d["w"])), h=float(it.get("h", d["h"])), color=d["color"], z=-1 if t == "Sprite" else 0,
+                                         props=dict(d["props"], **(it.get("props") or {}))))
+                added += 1
+            self.refresh()
+            self.save()
+            self.log(_A("AI added %d nodes (Ctrl+Z to undo)", "الذكاء الاصطناعي أضاف %d عنصر (Ctrl+Z يتراجع)") % added)
+            self.app.toast(_A("AI added %d nodes", "انضاف %d عنصر") % added, "success" if added else "warn")
+        rid = self.app.ai_request("You design small 2D game levels and answer with JSON only.", [{"role": "user", "content": prompt}],
+                                  on_delta=buf.append, on_done=done, on_error=lambda m: self.log(str(m), True), max_tokens=1500)
+        if rid is None:
+            self.app.toast(_A("The assistant isn't available right now", "المساعد مو متاح الحين"), "warn")
+
+    def _ai_script(self, n, want):
+        prompt = ("Write a Legend Engine node script in Python for a node of type %s named %s (props %s). API:\n%s\n"
+                  "Request: %s\nReply with only the full script in one code block, keeping the four functions.") % (
+            n["type"], n["name"], json.dumps(n.get("props", {})), SCRIPT_TEMPLATE.split("\n\n\n")[0], want)
+        buf = []
+        self.log(_A("AI is writing the script…", "الذكاء الاصطناعي يكتب السكربت…"))
+
+        def done():
+            txt = "".join(buf)
+            m = re.search(r"```(?:python)?\n(.*?)```", txt, re.S)
+            code = (m.group(1) if m else txt).strip() + "\n"
+            try:
+                compile(code, "script", "exec")
+            except SyntaxError as e:
+                self.log(_A("The AI script had an error: ", "سكربت الذكاء الاصطناعي فيه خطأ: ") + str(e), True)
+                return
+            self.edit_script(n)
+            path = os.path.join(self.proj, n["script"])
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code)
+            self.open_script(path)
+            self.log(_A("Script written - press Play to try it", "انكتب السكربت - اضغط Play وجربه"))
+        rid = self.app.ai_request("You write short, correct game scripts.", [{"role": "user", "content": prompt}],
+                                  on_delta=buf.append, on_done=done, on_error=lambda m: self.log(str(m), True), max_tokens=1200)
+        if rid is None:
+            self.app.toast(_A("The assistant isn't available right now", "المساعد مو متاح الحين"), "warn")
 
     # ---------- AssetLib ----------
     def set_cat(self, c):
@@ -10026,6 +10407,8 @@ class EngineView:
         if key not in self._lib_imgs:
             try:
                 img = tk.PhotoImage(file=os.path.join(LIB_DIR, lib_slug(name) + ".png"))
+                fr = int(([it[5] for it in LIBRARY if it[0] == name] or [{}])[0].get("frames", 1) or 1)
+                img = first_frame(img, fr)
                 k = max(1, size // max(1, img.width()))
                 self._lib_imgs[key] = img.zoom(k) if k > 1 else img
             except tk.TclError:
@@ -10272,7 +10655,7 @@ class EngineView:
         except Exception:
             return
         lib = {it[0]: it for it in LIBRARY}
-        pick = {"Ground": "Grass ground", "Player": "Hero" if kind != "topdown" else "Top-down hero", "Slime": "Slime", "Bat": "Bat",
+        pick = {"Ground": "Grass ground", "Player": "Hero (walking)" if kind != "topdown" else "Top-down hero", "Slime": "Bouncing slime", "Bat": "Bat",
                 "Flag": "Goal flag", "Lift": "Moving platform", "Rock": "Crate"}
 
         def use(n, item):
@@ -10285,7 +10668,7 @@ class EngineView:
             except OSError:
                 return
             n["image"] = "assets/" + lib_slug(name) + ".png"
-            n["props"] = dict(n.get("props", {}), **{k: v for k, v in props.items() if k in ("tile", "fly", "gravity", "bob")}, pixel=True)
+            n["props"] = dict(n.get("props", {}), **{k: v for k, v in props.items() if k in ("tile", "fly", "gravity", "bob", "frames", "fps")}, pixel=True)
         for n in scene["nodes"]:
             nm = n.get("name", "")
             if nm in pick:
@@ -10293,7 +10676,7 @@ class EngineView:
             elif nm.startswith("Ledge"):
                 use(n, "Wood platform")
             elif nm.startswith("Coin"):
-                use(n, "Coin")
+                use(n, "Spinning coin")
             elif nm.startswith("Wall"):
                 use(n, "Stone wall")
         if kind == "platformer":
@@ -10359,7 +10742,7 @@ class EngineView:
         tk.Label(w, text=tr("Start from"), bg=th["bg"], fg=th["fg"], font=(fam, fs(11))).pack(anchor="w", padx=24, pady=(16, 6))
         row = tk.Frame(w, bg=th["bg"])
         row.pack(padx=20, pady=(0, 22))
-        for label, kind in (("Platformer", "platformer"), ("Top-down", "topdown"), ("Empty", "empty")):
+        for label, kind in (("Platformer", "platformer"), ("Top-down", "topdown"), ("3D maze", "maze3d"), ("Empty", "empty")):
             Btn(row, label, lambda k=kind: (self.create(var.get(), k), w.destroy()), kind="primary" if kind == "platformer" else "outline",
                 role="bg", height=34, padx=16).pack(side="left", padx=4)
         e.focus_set()
@@ -10568,7 +10951,7 @@ class EngineView:
             return self._imgs[key]
         img = None
         try:
-            src = tk.PhotoImage(file=path)
+            src = first_frame(tk.PhotoImage(file=path), int((n.get("props") or {}).get("frames", 1) or 1))
             r = max(tw / max(1, src.width()), th_ / max(1, src.height()))
             best = (9.9, 1, 1)
             for b in range(1, 9):                               # nearest a/b <= 8 for zoom(a).subsample(b)
@@ -10701,7 +11084,7 @@ class EngineView:
             head(tr("Behaviour"))
         for k, v in list(props.items()):
             if k == "mode":
-                self.choice(fr, k, v, ("platformer", "topdown"), lambda val, k=k: props.__setitem__(k, val))
+                self.choice(fr, k, v, ("platformer", "topdown", "fps"), lambda val, k=k: props.__setitem__(k, val))
             elif k == "kind":
                 self.choice(fr, k, v, ("gem", "life", "key"), lambda val, k=k: props.__setitem__(k, val))
             elif isinstance(v, bool):
@@ -11506,17 +11889,16 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Classroom: a teacher makes a class and shares its code; students join with the code and write in their own file. "
-     "The teacher sees every student's code live and can edit it with them (Tools > Classroom).",
-     "الفصل: الأستاذ يسوي فصل ويعطي الطلاب الكود، والطالب ينضم بالكود ويكتب في ملفه. والأستاذ يشوف كود كل طالب مباشرة ويقدر يعدل معه (Tools ← الفصل)."),
-    ("Room codes and locked rooms: every room has a code to join, and its owner can lock it so no one new gets in.",
-     "أكواد الغرف والغرف المقفلة: كل غرفة لها كود للانضمام، وصاحبها يقدر يقفلها عشان ما يدخل أحد جديد."),
-    ("Debugger for Python: click left of a line number for a breakpoint, press F6, then step line by line and watch the variables.",
-     "المنقّح لبايثون: اضغط يسار رقم السطر عشان تحط نقطة توقف، واضغط F6، وامشِ سطر سطر وشوف قيم المتغيرات."),
-    ("Smarter autocomplete: each suggestion explains itself - what it does and how to call it.",
-     "إكمال تلقائي أذكى: كل اقتراح يشرح نفسه - وش يسوي وكيف تستخدمه."),
-    ("Split editor (Ctrl+\\), your own keyboard shortcuts (Tools > Custom shortcuts), and the interface in Spanish and French.",
-     "تقسيم الشاشة (Ctrl+\\)، واختصاراتك الخاصة (Tools ← تخصيص الاختصارات)، والواجهة بالإسبانية والفرنسية."),
+    ("Simple 3D: make a '3D maze' game - your 2D level becomes a first-person world with walls, coins and an exit.",
+     "3D بسيط: سوّ لعبة 'متاهة 3D' - مرحلتك الـ 2D تصير عالم تمشي فيه بعينك، فيه جدران وعملات ومخرج."),
+    ("Animated sprites: the library has a walking hero, a spinning coin, a bouncing slime and fire - or add your own sprite sheet (+ Add node).",
+     "أشكال متحركة: في المكتبة بطل يمشي وعملة تلف وسلايم ينط ونار - أو أضف صورة إطارات من عندك (+ Add node)."),
+    ("Export app: turn your game, or any Python program, into a real .exe (Windows) or .app (Mac) that runs without Python.",
+     "صدّر كتطبيق: حوّل لعبتك أو أي برنامج بايثون لملف .exe (ويندوز) أو .app (ماك) يشتغل بدون بايثون."),
+    ("AI in the engine: describe what you want ('add 5 coins in an arc') and it builds it, or writes a behaviour script for the selected thing.",
+     "الذكاء الاصطناعي في المحرك: اكتب وش تبي ('ضف 5 عملات على شكل قوس') ويبنيه، أو يكتب سكربت للشي المحدد."),
+    ("Fixes: classrooms and room codes are switched on; synced files no longer pop open after updates (only your saved files sync now).",
+     "إصلاحات: الفصول وأكواد الغرف اشتغلت؛ والملفات المتزامنة ما عادت تنفتح بعد كل تحديث (تتزامن ملفاتك المحفوظة بس)."),
 )
 
 
@@ -11633,7 +12015,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - part 3", "التحديث الكبير - الجزء 3")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - final part", "التحديث الكبير - الجزء الأخير")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
@@ -11793,8 +12175,8 @@ class AppCloudMixin:
             used[name.lower()] = path or name
             out["Work/" + name] = (text, mt)
         for e in self.editors:
-            if getattr(e, "room", None) is not None:
-                continue
+            if getattr(e, "room", None) is not None or not e.path:
+                continue                    # only real, saved files: unsaved scratch tabs stay on this device
             try:
                 txt = e.get_text()
             except tk.TclError:
@@ -11802,7 +12184,7 @@ class AppCloudMixin:
             if not txt.strip() or len(txt) > 300_000:
                 continue
             add(os.path.basename(e.path) if e.path else e.title(), e.path, txt, time.time() if e.dirty or not e.path else os.path.getmtime(e.path) if os.path.exists(e.path) else time.time())
-        for p in (self.cfg.get("recent_files") or [])[:40]:
+        for p in []:                        # recent files are no longer uploaded (they brought back old scratch scripts)
             if not p or not os.path.isfile(p) or any(e.path == p for e in self.editors):
                 continue
             try:
@@ -11843,15 +12225,6 @@ class AppCloudMixin:
                 pass
         n = (got or {}).get("files", 0)
         if n:
-            opened = 0
-            for p in (got.get("paths") or []):
-                if opened >= 8 or any(e.path and os.path.abspath(e.path) == os.path.abspath(p) for e in self.editors):
-                    continue
-                try:
-                    self.open_file(p)
-                    opened += 1
-                except Exception:
-                    pass
             self.toast(_A("%d files came from your account (folder: Legend Cloud)", "وصلت %d ملفات من حسابك (في مجلد Legend Cloud)") % n,
                        "success", 6000, action=(_A("Open folder", "افتح المجلد"), lambda: self.open_recent_folder(CLOUD_DIR)))
         self.cloud_push_soon(2000)
@@ -13285,6 +13658,33 @@ class AppCloudMixin:
         C.call(work, lambda p: p and self.open_room({"id": r["id"], "name": r["name"]}, path=p, label=_A("task", "المهمة")),
                lambda m: self.toast(m, "error"))
 
+    # ---- export a program / game as a stand-alone app (PyInstaller, built on this computer) ----
+    def export_current(self):
+        ed = self.cur
+        if not ed or ed.lang != "python":
+            return self.toast(_A("Open a Python file to export it as an app", "افتح ملف بايثون عشان تصدّره كتطبيق"), "info", 3500)
+        name = os.path.splitext(os.path.basename(ed.path or ed.title()))[0] or "MyProgram"
+        uses_pg = bool(re.search(r"^\s*(import|from)\s+pygame", ed.get_text(), re.M))
+        self.export_program(re.sub(r"[^\w\- ]", "", name) or "MyProgram", ed.get_text(), data_dir=None,
+                            windowed=uses_pg or bool(re.search(r"^\s*(import|from)\s+tkinter", ed.get_text(), re.M)),
+                            needs=["pygame-ce"] if uses_pg else [], data_as=None)
+
+    def export_program(self, name, source, data_dir=None, windowed=False, needs=(), data_as="project"):
+        py = find_python(self.cfg)
+        if not py:
+            return self.toast(tr("Python is not installed"), "error")
+        out = os.path.join(HOME, "Desktop", "Legend Apps") if os.path.isdir(os.path.join(HOME, "Desktop")) else os.path.join(HOME, "Legend Apps")
+        def work(box):
+            return build_app(py, name, source, out, data_dir, windowed, needs, data_as, lambda m: box.__setitem__("msg", m))
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.toast(_A("Export failed: ", "فشل التصدير: ") + str(res), "error", 9000)
+                return
+            self.toast(_A("Ready: %s - send it to anyone, they don't need Python", "جاهز: %s - أرسله لأي أحد، ما يحتاج بايثون") % os.path.basename(res),
+                       "success", 9000, action=(_A("Show", "اعرض"), lambda: self.reveal_in_os(res)))
+        self._bg_job(_A("Exporting %s…", "يصدّر %s…") % name, work, done)
+
     # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
     ADMIN_HASH = "c072145b16e5b564c5d76a33616caaa2186a1a0ef9d7831e0a9991b0e685742b"
 
@@ -13669,6 +14069,20 @@ class AppCloudMixin:
             os.makedirs(CLOUD_DIR, exist_ok=True)
             self.open_recent_folder(CLOUD_DIR)
         Btn(note, _A("Open folder", "افتح المجلد"), open_dir, kind="outline", role="panel", height=28, padx=10).pack(side="left" if ar else "right")
+
+        def clean():
+            if not messagebox.askyesno(_A("Clean synced work", "تنظيف الملفات المتزامنة"),
+                                       _A("Remove every file in Legend Cloud/Work from your account and this computer? Your original files stay where they are.",
+                                          "تحذف كل ملفات Legend Cloud/Work من حسابك ومن هذا الجهاز؟ ملفاتك الأصلية تبقى مكانها."), parent=w):
+                return
+
+            def work():
+                self.cloud._http("DELETE", "/rest/v1/user_files?user_id=eq.%s&path=like.Work/*" % self.cloud.uid)
+                self.cloud.s["sent"] = {k: v for k, v in self.cloud.s.get("sent", {}).items() if not k.startswith("Work/")}
+                self.cloud._save()
+                shutil.rmtree(os.path.join(CLOUD_DIR, "Work"), ignore_errors=True)
+            self.cloud.call(work, lambda r: self.toast(_A("Cleaned", "تنظفت"), "success"), lambda m: self.toast(m, "error"))
+        Btn(note, _A("Clean up", "تنظيف"), clean, kind="ghost", role="panel", height=28, padx=8).pack(side="left" if ar else "right", padx=4)
         # tabs
         tabs = tk.Frame(outer, bg=bg)
         tabs.pack(fill="x", pady=(4, 8))
@@ -14872,7 +15286,7 @@ class App(AppCloudMixin):
         if name == "Tools":
             X = self._xform
             return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
-                    ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), None,
+                    ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), ("Export as an app (.exe / .app)", "", self.export_current), None,
                     ("Community", "", self.open_community), ("Classroom", "", self.open_classroom), ("Daily challenge", "", self.open_daily),
                     ("Theme editor", "", self.open_theme_editor), ("Source control (Git)", "", self.open_git), ("Custom shortcuts", "", self.open_keymap),
                     ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),

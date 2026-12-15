@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 42                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 43                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -9391,6 +9391,8 @@ class AutoKeys:
         self.f, self.mode = frame, mode
 
     def __getitem__(self, k):
+        if self.mode == "fps":
+            return k in (pygame.K_UP, pygame.K_w) or (k == pygame.K_RIGHT and (self.f // 40) % 3 == 0)
         if self.mode == "topdown":
             return k == (pygame.K_RIGHT if (self.f // 90) % 2 == 0 else pygame.K_DOWN)
         return k == pygame.K_RIGHT
@@ -9407,6 +9409,9 @@ def main():
             frame += 1
             dt = 1 / 60.0
             if frame >= AUTO:
+                if os.environ.get("LEGEND_SHOT"):
+                    game.draw()
+                    pygame.image.save(screen, os.environ["LEGEND_SHOT"])
                 pl = game.find_all("Player")
                 print("AUTOPLAY_DONE " + json.dumps(dict(score=game.score, won=game.won, lost=game.lost, nodes=len(game.nodes),
                                                          player=[round(pl[0].x), round(pl[0].y)] if pl else None, vars=game.vars)))
@@ -11884,17 +11889,16 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Classroom: a teacher makes a class and shares its code; students join with the code and write in their own file. "
-     "The teacher sees every student's code live and can edit it with them (Tools > Classroom).",
-     "الفصل: الأستاذ يسوي فصل ويعطي الطلاب الكود، والطالب ينضم بالكود ويكتب في ملفه. والأستاذ يشوف كود كل طالب مباشرة ويقدر يعدل معه (Tools ← الفصل)."),
-    ("Room codes and locked rooms: every room has a code to join, and its owner can lock it so no one new gets in.",
-     "أكواد الغرف والغرف المقفلة: كل غرفة لها كود للانضمام، وصاحبها يقدر يقفلها عشان ما يدخل أحد جديد."),
-    ("Debugger for Python: click left of a line number for a breakpoint, press F6, then step line by line and watch the variables.",
-     "المنقّح لبايثون: اضغط يسار رقم السطر عشان تحط نقطة توقف، واضغط F6، وامشِ سطر سطر وشوف قيم المتغيرات."),
-    ("Smarter autocomplete: each suggestion explains itself - what it does and how to call it.",
-     "إكمال تلقائي أذكى: كل اقتراح يشرح نفسه - وش يسوي وكيف تستخدمه."),
-    ("Split editor (Ctrl+\\), your own keyboard shortcuts (Tools > Custom shortcuts), and the interface in Spanish and French.",
-     "تقسيم الشاشة (Ctrl+\\)، واختصاراتك الخاصة (Tools ← تخصيص الاختصارات)، والواجهة بالإسبانية والفرنسية."),
+    ("Simple 3D: make a '3D maze' game - your 2D level becomes a first-person world with walls, coins and an exit.",
+     "3D بسيط: سوّ لعبة 'متاهة 3D' - مرحلتك الـ 2D تصير عالم تمشي فيه بعينك، فيه جدران وعملات ومخرج."),
+    ("Animated sprites: the library has a walking hero, a spinning coin, a bouncing slime and fire - or add your own sprite sheet (+ Add node).",
+     "أشكال متحركة: في المكتبة بطل يمشي وعملة تلف وسلايم ينط ونار - أو أضف صورة إطارات من عندك (+ Add node)."),
+    ("Export app: turn your game, or any Python program, into a real .exe (Windows) or .app (Mac) that runs without Python.",
+     "صدّر كتطبيق: حوّل لعبتك أو أي برنامج بايثون لملف .exe (ويندوز) أو .app (ماك) يشتغل بدون بايثون."),
+    ("AI in the engine: describe what you want ('add 5 coins in an arc') and it builds it, or writes a behaviour script for the selected thing.",
+     "الذكاء الاصطناعي في المحرك: اكتب وش تبي ('ضف 5 عملات على شكل قوس') ويبنيه، أو يكتب سكربت للشي المحدد."),
+    ("Fixes: classrooms and room codes are switched on; synced files no longer pop open after updates (only your saved files sync now).",
+     "إصلاحات: الفصول وأكواد الغرف اشتغلت؛ والملفات المتزامنة ما عادت تنفتح بعد كل تحديث (تتزامن ملفاتك المحفوظة بس)."),
 )
 
 
@@ -12011,7 +12015,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - part 3", "التحديث الكبير - الجزء 3")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - final part", "التحديث الكبير - الجزء الأخير")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
