@@ -1,0 +1,34 @@
+name: Mac Arabic screenshots
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["macbuild/ar_steps.py", ".github/workflows/mac-ar.yml"]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix: { style: [track1] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python with Tk 9 (same as the app)
+        run: |
+          U=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest | python3 -c "import json,sys,re;print([x['browser_download_url'] for x in json.load(sys.stdin)['assets'] if re.search(r'cpython-3\.12\.\d+\+\d+-aarch64-apple-darwin-install_only_stripped\.tar\.gz$',x['name'])][0])")
+          curl -fsSL "$U" -o py.tgz && tar -xzf py.tgz
+      - name: Open menus and take screenshots
+        run: |
+          mkdir -p out h; echo '{"name_asked": true, "greeting": false, "auto_update": false, "account_choice": "guest", "whatsnew_seen": 999, "ui_lang": "ar", "tour_done": true}' > h/.legend_ide.json
+          ST=${{ matrix.style }}
+          swiftc -O macbuild/mouse.swift -o mouse_bin; ST=${{ matrix.style }}; LEGEND_DEBUG_MENU=1 HOME=$PWD/h MOUSE_BIN=$PWD/mouse_bin LEGEND_MACTRACK=${ST#track} LEGEND_SHOTS=$PWD/macbuild/ar_steps.py LEGEND_SHOTS_OUT=$PWD/out python/bin/python3 tests/legend_code_main.py > log.txt 2>&1 &
+          for i in $(seq 1 120); do [ -f out/OK ] && break; sleep 1; done
+          cat out/error.txt 2>/dev/null || true; grep -E "popup:|watch|open_menu|after:" log.txt | grep -v "inside True" | head -60 || true; ls out || true; grep -i -A5 "traceback\|error" log.txt | head -40 || true
+      - name: Print screenshots
+        if: always()
+        run: |
+          for f in out/*.png; do
+            sips -Z 1100 "$f" >/dev/null 2>&1 || true
+            echo "SHOT_BEGIN $(basename $f)"; base64 -i "$f" | fold -w 2000; echo "SHOT_END"
+          done
