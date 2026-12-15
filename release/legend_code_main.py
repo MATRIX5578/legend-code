@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 40                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 41                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -83,6 +83,8 @@ def K(s):
 # ---- appearance variants (accent colours, colourful mode, glass, corner style) and language -----------------------
 def make_theme(cfg):
     """The active theme = base theme + the user's accent / colourful / glass choices."""
+    if cfg.get("custom_themes") and cfg.get("theme") not in THEMES:
+        register_custom_themes(cfg)
     base = THEMES.get(cfg.get("theme"), THEMES["Legend Dark"])
     th = dict(base)
     acc = cfg.get("accent", "auto")
@@ -3405,6 +3407,164 @@ class LivePreview:
     def changed(self, ed):
         if ed is self.ed:
             self.rev += 1
+
+
+def register_custom_themes(cfg):
+    """Themes made in the theme editor (or installed from the community) join the built-in ones."""
+    for name, d in (cfg.get("custom_themes") or {}).items():
+        try:
+            if isinstance(d, dict) and d.get("bg") and d.get("fg"):
+                THEMES[name] = finish_theme({k: v for k, v in d.items() if k != "dark"})
+                if name not in THEME_ORDER:
+                    THEME_ORDER.append(name)
+        except Exception:
+            continue
+
+
+THEME_KEYS = (("bg", "Editor background", "خلفية المحرر"), ("fg", "Text", "النص"), ("panel", "Panels", "اللوحات"),
+              ("side", "Side bar", "الشريط الجانبي"), ("bar", "Top / status bar", "الشريط العلوي والسفلي"),
+              ("border", "Borders", "الحدود"), ("accent", "Accent", "اللون الأساسي"), ("sel", "Selection", "التحديد"),
+              ("cur", "Current line", "السطر الحالي"), ("muted", "Muted text", "النص الخافت"), ("kw", "Keywords", "الكلمات المحجوزة"),
+              ("st", "Strings", "النصوص"), ("nu", "Numbers", "الأرقام"), ("cm", "Comments", "التعليقات"), ("fn", "Functions", "الدوال"),
+              ("bi", "Built-ins", "الدوال الجاهزة"), ("ty", "Types", "الأنواع"), ("green", "Success", "النجاح"), ("red", "Errors", "الأخطاء"),
+              ("yellow", "Warnings", "التحذيرات"))
+
+# Daily challenges: read input, print output - the same tests work for Python and C++.
+DAILY_BANK = [
+    ("Add two numbers", "اجمع رقمين", "Read two whole numbers on one line and print their sum.", "اقرا رقمين صحيحين في سطر واحد واطبع مجموعهم.",
+     [("3 5", "8"), ("-4 10", "6"), ("0 0", "0")]),
+    ("Reverse it", "اعكسها", "Read a word and print it backwards.", "اقرا كلمة واطبعها بالعكس.", [("hello", "olleh"), ("abc", "cba"), ("x", "x")]),
+    ("Even or odd", "زوجي ولا فردي", "Read a number and print even or odd.", "اقرا رقم واطبع even أو odd.", [("4", "even"), ("7", "odd"), ("0", "even")]),
+    ("The biggest", "الأكبر", "First line: n. Second line: n numbers. Print the biggest.", "السطر الأول n، والثاني n أرقام. اطبع أكبرها.",
+     [("4\n3 9 2 7", "9"), ("3\n-5 -2 -9", "-2"), ("1\n42", "42")]),
+    ("Count the vowels", "عد الحروف المتحركة", "Read a line and print how many vowels (a e i o u) it has.", "اقرا سطر واطبع كم حرف متحرك (a e i o u) فيه.",
+     [("hello world", "3"), ("Legend Code", "4"), ("xyz", "0")]),
+    ("Factorial", "المضروب", "Read n and print n! (1*2*...*n). 0! is 1.", "اقرا n واطبع n! (1×2×...×n). و 0! تساوي 1.", [("5", "120"), ("0", "1"), ("10", "3628800")]),
+    ("Fibonacci", "فيبوناتشي", "Read n and print the n-th Fibonacci number (F0=0, F1=1).", "اقرا n واطبع رقم فيبوناتشي رقم n (F0=0 و F1=1).",
+     [("10", "55"), ("1", "1"), ("20", "6765")]),
+    ("Palindrome", "يُقرأ بالعكس", "Read a word. Print yes if it reads the same backwards, else no.", "اقرا كلمة. اطبع yes إذا تنقرا نفسها بالعكس، وإلا no.",
+     [("level", "yes"), ("code", "no"), ("a", "yes")]),
+    ("Sum of digits", "مجموع الخانات", "Read a number and print the sum of its digits.", "اقرا رقم واطبع مجموع خاناته.", [("1234", "10"), ("9", "9"), ("1000", "1")]),
+    ("FizzBuzz", "FizzBuzz", "Read n. For 1..n print Fizz (÷3), Buzz (÷5), FizzBuzz (÷15) or the number, one per line.",
+     "اقرا n. من 1 إلى n اطبع Fizz إذا يقبل القسمة على 3، و Buzz على 5، و FizzBuzz على 15، وإلا الرقم - كل واحد في سطر.",
+     [("5", "1\n2\nFizz\n4\nBuzz"), ("15", "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz")]),
+    ("Count the words", "عد الكلمات", "Read a line and print how many words it has.", "اقرا سطر واطبع كم كلمة فيه.", [("I love coding", "3"), ("one", "1"), ("a b c d e", "5")]),
+    ("Prime?", "عدد أولي؟", "Read n. Print yes if it is prime, else no.", "اقرا n. اطبع yes إذا أولي، وإلا no.", [("7", "yes"), ("1", "no"), ("21", "no"), ("97", "yes")]),
+    ("Greatest common divisor", "القاسم المشترك الأكبر", "Read two numbers and print their GCD.", "اقرا رقمين واطبع القاسم المشترك الأكبر.",
+     [("12 18", "6"), ("7 13", "1"), ("100 75", "25")]),
+    ("Times table", "جدول الضرب", "Read n and print 'n x i = r' for i from 1 to 10.", "اقرا n واطبع 'n x i = r' من 1 إلى 10.",
+     [("3", "\n".join("3 x %d = %d" % (i, 3 * i) for i in range(1, 11)))]),
+    ("Second biggest", "ثاني أكبر", "First line n, second line n numbers. Print the second biggest different value.",
+     "السطر الأول n والثاني n أرقام. اطبع ثاني أكبر قيمة مختلفة.", [("5\n4 9 2 9 7", "7"), ("3\n1 2 3", "2")]),
+    ("Capital Letters", "حروف كبيرة", "Read a line and print it with every word starting with a capital letter.", "اقرا سطر واطبعه وكل كلمة تبدأ بحرف كبير.",
+     [("hello legend code", "Hello Legend Code"), ("a b", "A B")]),
+    ("No repeats", "بدون تكرار", "Read words on one line; print them once each, in the order they first appear.", "اقرا كلمات في سطر؛ اطبع كل كلمة مرة وحدة بنفس ترتيب أول ظهور.",
+     [("a b a c b", "a b c"), ("x x x", "x")]),
+    ("Binary", "الثنائي", "Read n and print it in binary.", "اقرا n واطبعه بالنظام الثنائي.", [("5", "101"), ("8", "1000"), ("1", "1")]),
+    ("Even sum", "مجموع الزوجي", "Read n and print the sum of even numbers from 1 to n.", "اقرا n واطبع مجموع الأرقام الزوجية من 1 إلى n.", [("10", "30"), ("1", "0"), ("7", "12")]),
+    ("Leap year", "سنة كبيسة", "Read a year. Print yes if it is a leap year, else no.", "اقرا سنة. اطبع yes إذا كبيسة، وإلا no.",
+     [("2024", "yes"), ("1900", "no"), ("2000", "yes"), ("2023", "no")]),
+    ("Star triangle", "مثلث نجوم", "Read n and print n lines: 1 star, 2 stars, ... n stars.", "اقرا n واطبع n أسطر: نجمة، نجمتين، ... n نجوم.",
+     [("3", "*\n**\n***"), ("1", "*")]),
+    ("Count a letter", "عد حرف", "First line: a word. Second line: a letter. Print how many times it appears.", "السطر الأول كلمة والثاني حرف. اطبع كم مرة يتكرر.",
+     [("banana\na", "3"), ("code\nz", "0")]),
+    ("Seconds to time", "ثواني إلى وقت", "Read seconds and print h:mm:ss.", "اقرا ثواني واطبعها بصيغة h:mm:ss.", [("3661", "1:01:01"), ("59", "0:00:59")]),
+    ("Average", "المتوسط", "First line n, second line n numbers. Print the average with 2 decimals.", "السطر الأول n والثاني n أرقام. اطبع المتوسط بخانتين عشريتين.",
+     [("3\n1 2 4", "2.33"), ("2\n10 20", "15.00")]),
+]
+
+
+def daily_today():
+    return time.strftime("%Y-%m-%d")
+
+
+def daily_pick(day):
+    n = int(hashlib.sha1(day.encode()).hexdigest()[:8], 16)
+    return n % len(DAILY_BANK)
+
+
+def daily_check(code, lang, tests, cfg):
+    """Run the solution on every test (input -> expected output). Returns [(ok, input, expected, got)] or an error string."""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="lc_daily_")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if lang == "cpp":
+            cc = find_cxx(cfg)
+            if not cc:
+                return tr("No C++ compiler found - install it from Run & Build first.")
+            src, exe = os.path.join(d, "main.cpp"), os.path.join(d, "main.exe" if IS_WIN else "main")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            cp = subprocess.run([cc, "-O1", "-std=c++17", src, "-o", exe], capture_output=True, text=True, timeout=60, creationflags=flags)
+            if cp.returncode:
+                return (cp.stderr or cp.stdout)[-1500:]
+            cmd = [exe]
+        else:
+            src = os.path.join(d, "main.py")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            cmd = [find_python(cfg) or sys.executable, "-I", src]
+        norm = lambda s: "\n".join(l.rstrip() for l in s.replace("\r\n", "\n").strip("\n").split("\n")).strip()
+        out = []
+        for inp, exp in tests:
+            try:
+                r = subprocess.run(cmd, input=inp + "\n", capture_output=True, text=True, timeout=6, creationflags=flags)
+                got = r.stdout if r.returncode == 0 else (r.stdout + r.stderr)
+            except subprocess.TimeoutExpired:
+                got = tr("(took too long - an endless loop?)")
+            out.append((norm(got) == norm(exp), inp, exp, got.strip()[-400:]))
+        return out
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def pack_game(path):
+    """A game project as one JSON text: text files as text, images as base64 (for publishing)."""
+    import base64
+    files = {}
+    total = 0
+    for root, dirs, fs_ in os.walk(path):
+        dirs[:] = [x for x in dirs if not x.startswith(".") and x not in ("__pycache__", "build", "dist")]
+        for fn in fs_:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, path).replace("\\", "/")
+            if os.path.getsize(p) > 400_000:
+                continue
+            with open(p, "rb") as f:
+                b = f.read()
+            total += len(b)
+            if total > 1_000_000:
+                raise ValueError(tr("The game is too big to publish (max about 1 MB)"))
+            try:
+                files[rel] = {"t": b.decode("utf-8")} if not fn.lower().endswith((".png", ".jpg", ".gif", ".wav", ".ogg")) else {"b": base64.b64encode(b).decode()}
+            except UnicodeDecodeError:
+                files[rel] = {"b": base64.b64encode(b).decode()}
+    if "project.lgame" not in files:
+        raise ValueError(tr("This folder is not a Legend Engine game"))
+    return json.dumps({"v": 1, "files": files})
+
+
+def unpack_game(content, name):
+    import base64
+    data = json.loads(content)
+    base = os.path.join(ENGINE_DIR, re.sub(r"[^\w\- ]", "", name).strip() or "Game")
+    path, i = base, 2
+    while os.path.exists(path):
+        path, i = "%s %d" % (base, i), i + 1
+    for rel, v in data.get("files", {}).items():
+        if rel.startswith("/") or ".." in rel.split("/"):
+            continue
+        dst = os.path.join(path, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(v["t"].encode("utf-8") if "t" in v else base64.b64decode(v.get("b", "")))
+    return path
+
+
+PEER_COLORS = ("#ff6b9a", "#4fc3ff", "#7ee081", "#ffb347", "#c792ea", "#5ad1e6")
 
 
 def pane_shown(paned, w):
@@ -7786,6 +7946,7 @@ ACADEMY_TOPICS = {
             "Structs", "Maps", "Prime numbers", "Classes", "Binary search"],
 }
 STR_AR.update({
+    "Community": "المجتمع", "Daily challenge": "التحدي اليومي", "Theme editor": "محرر الثيمات", "Source control (Git)": "التحكم بالنسخ (Git)",
     "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "File history…": "سجل النسخ…", "Restart Legend Code": "إعادة تشغيل البرنامج",
     "Live preview (HTML / Markdown)": "معاينة مباشرة (HTML / Markdown)", "Take the tour again": "الجولة التعريفية",
     "Beta updates": "النسخ التجريبية", "Get new versions early, before everyone else. They may have bugs - tell us about them.": "تجيك النسخ الجديدة قبل الكل. ممكن فيها أخطاء - بلّغنا عنها.",
@@ -10424,7 +10585,7 @@ SUPA_URL = "https://nfqlvnvjyxlbcncjmnsp.supabase.co"
 SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5mcWx2bnZqeXhsYmNuY2ptbnNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMzYyMDgsImV4cCI6MjExMjgxMjIwOH0.BftsHrYLcGZHkxaV3s2FgvVTral6_3CBx0AvzOGRxbg"            # public anon key: safe in the app, the database is locked by row-level security
 CLOUD_PATH = os.path.join(HOME, ".legend_cloud.json")
 CLOUD_DIR = os.path.join(HOME, "Legend Cloud")
-CLOUD_CFG_KEYS = ("theme", "accent", "font_size", "font_family", "glass", "ui_lang", "user_name", "colorful", "anim_level",
+CLOUD_CFG_KEYS = ("custom_themes", "daily", "theme", "accent", "font_size", "font_family", "glass", "ui_lang", "user_name", "colorful", "anim_level",
                   "corner", "tab_size", "line_spacing", "autosave")
 
 
@@ -10842,7 +11003,9 @@ class RoomSession:
         self._job = None
         self.alive = True
         self.who = ""
+        self.names, self.peers = {}, []
         ed.room = self
+        ed.text.bind("<<Scroll>>", lambda e: self.paint_peers(), add="+")
         ed.after(900, self.poll)
 
     def local_changed(self):
@@ -10889,6 +11052,36 @@ class RoomSession:
             self._job = self.ed.after(2500, self.push)
         cloud.call(work, ok, err)
 
+    def paint_peers(self):
+        """Friends' cursors: a coloured block where each one is typing, with their name above it."""
+        t = self.ed.text
+        for lb in getattr(self, "_peer_labels", []):
+            try:
+                lb.destroy()
+            except tk.TclError:
+                pass
+        self._peer_labels = []
+        for i in range(len(PEER_COLORS)):
+            t.tag_remove("peer%d" % i, "1.0", "end")
+        for i, p in enumerate(getattr(self, "peers", [])[:len(PEER_COLORS)]):
+            col = PEER_COLORS[i]
+            idx = "1.0 + %d chars" % max(0, int(p.get("pos") or 0))
+            try:
+                bb = t.bbox(idx)
+            except tk.TclError:
+                bb = None
+            if bb:                                       # a thin caret in their colour + their name just above it
+                bar = tk.Frame(t, bg=col, width=2, height=max(10, bb[3]))
+                bar.place(x=bb[0], y=bb[1])
+                lb = tk.Label(t, text="@" + self.names.get(p["user_id"], "?"), bg=col, fg="#000000", font=("TkDefaultFont", fs(8), "bold"), padx=3)
+                lb.place(x=bb[0], y=max(0, bb[1] - 15))
+                self._peer_labels += [bar, lb]
+        names = ", ".join("@" + self.names.get(p["user_id"], "?") for p in getattr(self, "peers", []))
+        if names != getattr(self, "_peer_names", None):
+            self._peer_names = names
+            if names:
+                self.app.set_status(_A("In the room now: ", "في الغرفة الحين: ") + names)
+
     def _merge_in(self, theirs, rev):
         mine = self.ed.get_text()
         merged = merge3(self.base, mine, theirs)
@@ -10905,14 +11098,36 @@ class RoomSession:
             self.ed.after(900, self.poll)
             return
         cloud, rid, path = self.app.cloud, self.rid, self.path
+        self._tick = getattr(self, "_tick", 0) + 1
+        presence = self._tick % 2 == 0
+        try:
+            pos = int(self.ed.text.count("1.0", "insert", "chars")[0] or 0)
+        except (tk.TclError, TypeError):
+            pos = 0
 
         def work():
             rows = cloud._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&select=content,rev,updated_by" % (rid, urllib.parse.quote(path))) or []
-            return rows[0] if rows else None
+            peers = None
+            if presence:
+                try:
+                    cloud._http("POST", "/rest/v1/room_presence", {"room_id": rid, "user_id": cloud.uid, "pos": pos, "updated_at": _iso_now()},
+                                prefer="resolution=merge-duplicates")
+                    peers = cloud._http("GET", "/rest/v1/room_presence?room_id=eq.%s&select=user_id,pos,updated_at" % rid) or []
+                    need = [p["user_id"] for p in peers if p["user_id"] not in self.names]
+                    if need:
+                        for p in cloud._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(set(need))) or []:
+                            self.names[p["id"]] = p["username"]
+                except CloudError:
+                    peers = None
+            return (rows[0] if rows else None), peers
 
-        def ok(r):
+        def ok(res):
+            r, peers = res
             if r and r["rev"] > self.rev and not self.busy:
                 self._merge_in(r["content"], r["rev"])
+            if peers is not None:
+                self.peers = [p for p in peers if p["user_id"] != cloud.uid and time.time() - _iso_ts(p.get("updated_at")) < 25]
+            self.paint_peers()
             if self._ok():
                 self.ed.after(900, self.poll)
 
@@ -10969,16 +11184,16 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Live error checking: mistakes are underlined while you type (Python and C++) - hover one to see what's wrong.",
-     "كشف الأخطاء وأنت تكتب: خط تحت الغلط في بايثون و C++ - وقّف الماوس عليه ويقول لك وش المشكلة."),
-    ("File history: every save keeps a version - File > File history to compare and bring one back.",
-     "سجل النسخ: كل حفظ يحفظ نسخة - من File ← سجل النسخ تقارن وترجّع أي نسخة."),
-    ("Live preview for HTML and Markdown (Ctrl+Shift+V): the page updates in your browser as you type.",
-     "معاينة مباشرة لـ HTML و Markdown (Ctrl+Shift+V): الصفحة تتحدث في المتصفح وأنت تكتب."),
-    ("Restart button (File > Restart), beta updates and crash reports in Settings, and a short tour for new users.",
-     "زر إعادة التشغيل (File)، والنسخ التجريبية وتقارير الأعطال في الإعدادات، وجولة تعريفية للمستخدم الجديد."),
-    ("Mac: menus opened by hovering now close when the mouse leaves. Tooltips no longer get stuck. Lighter Liquid Glass.",
-     "ماك: القوائم اللي تنفتح بالتأشير صارت تتقفل لما يطلع الماوس، والتلميحات ما تعلق. والزجاج صار أخف."),
+    ("Community: chat with everyone, play games other people made and publish yours, share themes (File > Community).",
+     "المجتمع: دردش مع الكل، العب ألعاب سواها غيرك وانشر لعبتك، وشارك الثيمات (File ← المجتمع)."),
+    ("Daily challenge: a small coding problem every day with automatic checking, in Python or C++ - keep your streak going.",
+     "التحدي اليومي: مسألة برمجة صغيرة كل يوم وتنفحص تلقائياً، بـ Python أو C++ - وحافظ على سلسلتك."),
+    ("Theme editor: make your own theme, colour by colour, and share it (Tools > Theme editor).",
+     "محرر الثيمات: سوّ ثيمك لون لون وشاركه (Tools ← محرر الثيمات)."),
+    ("Code rooms show where each friend is typing, with their name, and who's in the room.",
+     "غرف الكود صارت تبين وين يكتب كل صديق باسمه، ومين موجود في الغرفة."),
+    ("Git and GitHub: commit, push, pull, clone and connect to GitHub without the terminal (Tools > Source control).",
+     "Git و GitHub: احفظ التعديلات وارفعها واسحبها وانسخ مستودعات واربط مع GitHub بدون ترمنال (Tools ← التحكم بالنسخ)."),
 )
 
 
@@ -11054,6 +11269,7 @@ class AppCloudMixin:
         if new_user:
             self.cfg["whatsnew_seen"] = APP_BUILD                  # a first start shows the tour, not the news
         self.root.after(9000, self._send_crash_reports)
+        self.root.after(12000, self._daily_nudge)
         if new_user and not os.environ.get("LEGEND_SHOTS"):
             self.root.after(3400, self.start_tour)
 
@@ -11090,7 +11306,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - part 1", "التحديث الكبير - الجزء 1")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - part 2", "التحديث الكبير - الجزء 2")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
@@ -11607,6 +11823,572 @@ class AppCloudMixin:
             show()
         show()
 
+
+    # ---- Community: chat, games and themes ----
+    def open_community(self, tab="chat"):
+        old = getattr(self, "_comm", None)
+        try:
+            if old and old.winfo_exists():
+                old.destroy()
+        except tk.TclError:
+            pass
+        th = self.theme
+        bg = th["bg"]
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        C = self.cloud
+        w = tk.Toplevel(self.root)
+        self._comm = w
+        bring_front(w, self.root)
+        w.title(_A("Community", "المجتمع"))
+        w.configure(bg=bg)
+        w.geometry("760x700")
+        outer = tk.Frame(w, bg=bg, padx=20, pady=16)
+        outer.pack(fill="both", expand=True)
+        if not Cloud.enabled() or not C.signed_in():
+            tk.Label(outer, text=visual(_A("Sign in to join the community.", "سجّل دخول عشان تدخل المجتمع.")), font=(fam, fs(13)), bg=bg, fg=th["fg"]).pack(pady=(10, 14))
+            if Cloud.enabled():
+                self._login_form(outer, bg, lambda: (self._cloud_start(), self.open_community(tab)))
+            return
+        tk.Label(outer, text=visual(_A("Community", "المجتمع")), font=(fam, fs(18), "bold"), bg=bg, fg=th["accent"],
+                 anchor="e" if ar else "w").pack(fill="x")
+        tabs = tk.Frame(outer, bg=bg)
+        tabs.pack(fill="x", pady=(8, 8))
+        body = tk.Frame(outer, bg=bg)
+        body.pack(fill="both", expand=True)
+        tb = {}
+        names = {}
+        admin = bool(C.s.get("admin"))
+
+        def who(uids, then):
+            need = [u for u in set(uids) if u not in names]
+            if not need:
+                return then()
+
+            def ok(rows):
+                for p in rows or []:
+                    names[p["id"]] = p["username"]
+                then()
+            C.call(lambda: C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(need)), ok, lambda m: then())
+
+        def clear():
+            w.__dict__.pop("_poll", None)
+            for c in body.winfo_children():
+                c.destroy()
+
+        def note(m):
+            clear()
+            tk.Label(body, text=visual(m), font=(fam, fs(11)), bg=bg, fg=th.get("muted", th["fg"]), wraplength=640).pack(pady=24)
+
+        # chat
+        def chat():
+            clear()
+            t = tk.Text(body, bg=th.get("panel", bg), fg=th["fg"], relief="flat", wrap="word", padx=14, pady=10, font=(fam, fs(11)),
+                        cursor="arrow", state="disabled", spacing1=2, spacing3=6)
+            t.tag_configure("name", foreground=th["accent"], font=(fam, fs(10), "bold"))
+            t.tag_configure("time", foreground=th.get("muted", th["fg"]), font=(fam, fs(8)))
+            t.tag_configure("me", foreground=th.get("green", th["accent"]), font=(fam, fs(10), "bold"))
+            t.tag_configure("right", justify="right")
+            row = tk.Frame(body, bg=bg)
+            row.pack(side="bottom", fill="x", pady=(8, 0))
+            t.pack(fill="both", expand=True)
+            e = self._entry(row, bg)
+            st = {"last": 0, "busy": False, "sent": 0.0}
+
+            def add(msgs):
+                t.configure(state="normal")
+                for m in msgs:
+                    mine = m["user_id"] == C.uid
+                    tag = ("right",) if ar else ()
+                    t.insert("end", "@%s" % names.get(m["user_id"], "?"), ("me" if mine else "name",) + tag)
+                    t.insert("end", "   " + (m.get("created_at") or "")[11:16], ("time",) + tag)
+                    if mine or admin:
+                        b = tk.Label(t, text=" ✕ ", bg=th.get("panel", bg), fg=th.get("muted", th["fg"]), cursor="hand2", font=(fam, fs(9)))
+                        b.bind("<Button-1>", lambda ev, i=m["id"]: delete(i))
+                        t.window_create("end", window=b)
+                    t.insert("end", "\n" + visual(m["body"]) + "\n", tag)
+                    st["last"] = max(st["last"], int(m["id"]))
+                t.configure(state="disabled")
+                t.see("end")
+
+            def load(first=False):
+                if not t.winfo_exists():
+                    return
+                if st["busy"]:
+                    return w.after(3000, load)
+                st["busy"] = True
+                q = "/rest/v1/community_messages?select=id,user_id,body,created_at&order=id.%s&limit=%d%s" % (
+                    "desc" if first else "asc", 80 if first else 50, "" if first else "&id=gt.%d" % st["last"])
+
+                def ok(rows):
+                    st["busy"] = False
+                    rows = sorted(rows or [], key=lambda r: r["id"])
+                    if rows:
+                        who([r["user_id"] for r in rows], lambda: add(rows) if t.winfo_exists() else None)
+                    if t.winfo_exists():
+                        w.after(3000, load)
+
+                def err(m):
+                    st["busy"] = False
+                    if t.winfo_exists():
+                        w.after(8000, load)
+                C.call(lambda: C._http("GET", q) or [], ok, err)
+
+            def delete(i):
+                C.call(lambda: C._http("DELETE", "/rest/v1/community_messages?id=eq.%d" % i), lambda r: (chat(),), lambda m: self.toast(m, "error"))
+
+            def send(ev=None):
+                body_ = e.get().strip()
+                if not body_ or time.time() - st["sent"] < 2:
+                    return
+                st["sent"] = time.time()
+                e.delete(0, "end")
+                C.call(lambda: C._http("POST", "/rest/v1/community_messages", {"user_id": C.uid, "body": body_[:1000]}), None,
+                       lambda m: self.toast(m, "error"))
+                w.after(600, load)
+            Btn(row, _A("Send", "أرسل"), send, kind="primary", role="bg", height=34, padx=16).pack(side="left" if ar else "right", padx=(8, 0))
+            e.pack(side="right" if ar else "left", fill="x", expand=True, ipady=7)
+            e.bind("<Return>", send)
+            e.focus_set()
+            load(True)
+
+        # games / themes
+        def posts(kind):
+            clear()
+            top = tk.Frame(body, bg=bg)
+            top.pack(fill="x", pady=(0, 8))
+            lst = ScrollFrame(body, bg)
+            lst.pack(fill="both", expand=True)
+            inner = lst.inner
+
+            def publish():
+                if kind == "game":
+                    self._publish_game()
+                else:
+                    self._publish_theme()
+            Btn(top, _A("Publish my game", "انشر لعبتي") if kind == "game" else _A("Share my theme", "شارك ثيمي"), publish,
+                kind="primary", role="bg", height=32, padx=14).pack(side="left" if ar else "right")
+
+            def render(rows):
+                if not inner.winfo_exists():
+                    return
+                for c in inner.winfo_children():
+                    c.destroy()
+                if not rows:
+                    tk.Label(inner, text=visual(_A("Nothing here yet - be the first!", "ما فيه شي للحين - كن أول واحد!")), font=(fam, fs(11)),
+                             bg=bg, fg=th.get("muted", th["fg"])).pack(pady=20)
+                    return
+                for p in rows:
+                    sub = "@%s  ·  %s %d  ·  %s" % (names.get(p["user_id"], "?"), _A("downloads", "تحميل"), p.get("downloads", 0), (p.get("created_at") or "")[:10])
+                    r = self._acct_row(inner, p["title"], (p.get("description") or "")[:140] + ("\n" if p.get("description") else "") + sub)
+                    self._acct_btn(r, _A("Play", "العب") if kind == "game" else _A("Use", "استخدم"), lambda p=p: get(p), "primary")
+                    if p["user_id"] == C.uid or admin:
+                        self._acct_btn(r, _A("Delete", "حذف"), lambda p=p: C.call(lambda: C._http("DELETE", "/rest/v1/community_posts?id=eq.%d" % p["id"]),
+                                                                                lambda x: posts(kind), lambda m: self.toast(m, "error")))
+
+            def get(p):
+                def work():
+                    rows = C._http("GET", "/rest/v1/community_posts?id=eq.%d&select=content,title" % p["id"]) or []
+                    try:
+                        C._http("POST", "/rest/v1/rpc/post_downloaded", {"p": p["id"]})
+                    except CloudError:
+                        pass
+                    return rows[0] if rows else None
+
+                def ok(row):
+                    if not row:
+                        return
+                    if kind == "game":
+                        path = unpack_game(row["content"], row["title"])
+                        self.open_engine()
+                        self.root.after(400, lambda: self._engine.load(path))
+                        self.toast(_A("Game downloaded - press Play", "نزلت اللعبة - اضغط Play"), "success", 4000)
+                    else:
+                        d = json.loads(row["content"])
+                        name = "★ " + row["title"]
+                        self.cfg.setdefault("custom_themes", {})[name] = d
+                        register_custom_themes(self.cfg)
+                        save_config(self.cfg)
+                        self.set_theme(name)
+                C.call(work, ok, lambda m: self.toast(m, "error"))
+
+            def ok(rows):
+                who([r["user_id"] for r in rows or []], lambda: render(rows or []))
+            tk.Label(inner, text=visual(_A("Loading…", "يحمّل…")), font=(fam, fs(11)), bg=bg, fg=th.get("muted", th["fg"])).pack(pady=20)
+            C.call(lambda: C._http("GET", "/rest/v1/community_posts?kind=eq.%s&select=id,user_id,title,description,downloads,created_at&order=id.desc&limit=100" % kind) or [],
+                   ok, note)
+
+        pages = (("chat", _A("Chat", "الدردشة"), chat), ("game", _A("Games", "الألعاب"), lambda: posts("game")),
+                 ("theme", _A("Themes", "الثيمات"), lambda: posts("theme")))
+
+        def show(k):
+            for kk, b in tb.items():
+                b.kind = "primary" if kk == k else "outline"
+                try:
+                    b.retheme()
+                except Exception:
+                    b.paint()
+            dict((p[0], p[2]) for p in pages)[k]()
+        for k, label, fn in pages:
+            tb[k] = Btn(tabs, label, lambda k=k: show(k), kind="outline", role="bg", height=32, padx=16)
+            tb[k].pack(side="right" if ar else "left", padx=(0, 6))
+        show(tab if tab in ("chat", "game", "theme") else "chat")
+
+    def _ask(self, title, fields, ok_text, then):
+        """Small form: fields = [(key, label, default, multiline)] -> then(dict)."""
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(title)
+        w.configure(bg=th["bg"], padx=22, pady=18)
+        vals = {}
+        for key, label, default, multi in fields:
+            tk.Label(w, text=visual(label), font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"]), anchor="e" if ar else "w").pack(fill="x", pady=(6, 2))
+            if multi:
+                e = tk.Text(w, height=4, width=46, font=(fam, fs(11)), bg=mix(th["bg"], th["fg"], .06), fg=th["fg"], relief="flat",
+                            insertbackground=th["accent"], wrap="word", padx=8, pady=6)
+                e.insert("1.0", default)
+            else:
+                e = self._entry(w, th["bg"])
+                e.insert(0, default)
+            e.pack(fill="x", ipady=4)
+            vals[key] = e
+
+        def go():
+            out = {k: (e.get("1.0", "end").strip() if isinstance(e, tk.Text) else e.get().strip()) for k, e in vals.items()}
+            w.destroy()
+            then(out)
+        Btn(w, ok_text, go, kind="primary", role="bg", height=32, padx=18).pack(pady=(14, 0), anchor="w" if ar else "e")
+
+    def _publish_game(self):
+        eng = getattr(self, "_engine", None)
+        proj = eng.proj if eng is not None and eng.proj else self.cfg.get("engine_project")
+        if not proj or not os.path.isfile(os.path.join(proj, "project.lgame")):
+            self.toast(_A("Open your game in the Game Engine first", "افتح لعبتك في محرك الألعاب أول"), "warn", 4000)
+            return
+        if eng is not None and eng.proj == proj:
+            eng.save()
+        try:
+            with open(os.path.join(proj, "project.lgame"), encoding="utf-8") as f:
+                pname = json.load(f).get("name", "Game")
+        except (OSError, ValueError):
+            pname = os.path.basename(proj)
+
+        def go(v):
+            try:
+                content = pack_game(proj)
+            except (OSError, ValueError) as e:
+                self.toast(str(e), "error", 5000)
+                return
+            body = {"user_id": self.cloud.uid, "kind": "game", "title": (v["title"] or pname)[:60], "description": v["desc"][:500], "content": content}
+            self.cloud.call(lambda: self.cloud._http("POST", "/rest/v1/community_posts", body),
+                            lambda r: (self.toast(_A("Published to the community", "انتشرت في المجتمع"), "success", 4000), self.open_community("game")),
+                            lambda m: self.toast(m, "error", 5000))
+        self._ask(_A("Publish game", "نشر لعبة"), [("title", _A("Title", "العنوان"), pname, False),
+                                                    ("desc", _A("Description (how to play)", "الوصف (طريقة اللعب)"), "", True)], _A("Publish", "انشر"), go)
+
+    def _publish_theme(self):
+        mine = self.cfg.get("custom_themes") or {}
+        if not mine:
+            self.toast(_A("Make a theme first: Tools > Theme editor", "سوّ ثيم أول: Tools ← محرر الثيمات"), "info", 4000)
+            self.open_theme_editor()
+            return
+        cur = self.theme_name if self.theme_name in mine else sorted(mine)[0]
+
+        def go(v):
+            d = mine.get(cur)
+            body = {"user_id": self.cloud.uid, "kind": "theme", "title": (v["title"] or cur)[:60], "description": v["desc"][:500],
+                    "content": json.dumps({k: d[k] for k in d if k != "dark"})}
+            self.cloud.call(lambda: self.cloud._http("POST", "/rest/v1/community_posts", body),
+                            lambda r: (self.toast(_A("Theme shared", "انشر الثيم"), "success"), self.open_community("theme")),
+                            lambda m: self.toast(m, "error", 5000))
+        self._ask(_A("Share theme", "مشاركة ثيم"), [("title", _A("Theme name", "اسم الثيم"), cur.lstrip("★ "), False),
+                                                     ("desc", _A("Description", "الوصف"), "", True)], _A("Share", "شارك"), go)
+
+    # ---- theme editor ----
+    def open_theme_editor(self):
+        from tkinter import colorchooser
+        th0 = dict(THEMES.get(self.theme_name, THEMES["Legend Dark"]))
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("Theme editor", "محرر الثيمات"))
+        w.configure(bg=th["bg"], padx=20, pady=16)
+        cur = {k: th0.get(k, "#888888") for k, _, _ in THEME_KEYS}
+        top = tk.Frame(w, bg=th["bg"])
+        top.pack(fill="x")
+        tk.Label(top, text=visual(_A("Name", "الاسم")), font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(side="right" if ar else "left")
+        name_e = self._entry(top, th["bg"])
+        base = self.theme_name if self.theme_name.startswith("★") or self.theme_name in (self.cfg.get("custom_themes") or {}) else "My theme"
+        name_e.insert(0, base.lstrip("★ ") if base != "My theme" else _A("My theme", "ثيمي"))
+        name_e.pack(side="right" if ar else "left", fill="x", expand=True, padx=8, ipady=4)
+        grid = tk.Frame(w, bg=th["bg"])
+        grid.pack(fill="both", expand=True, pady=10)
+        sw = {}
+
+        def apply(save=False):
+            name = "★ " + (name_e.get().strip() or "My theme")
+            d = dict(th0)
+            d.update(cur)
+            for k in ("act", "hover", "dim", "pop", "accent_fg", "dark"):
+                d.pop(k, None)
+            d.setdefault("panel2", mix(d["panel"], d["fg"], .05))
+            d["ln_fg"], d["ln_cur"] = mix(d["bg"], d["fg"], .3), mix(d["bg"], d["fg"], .75)
+            self.cfg.setdefault("custom_themes", {})[name] = d
+            register_custom_themes(self.cfg)
+            self.set_theme(name)
+            if save:
+                save_config(self.cfg)
+                self.toast(_A("Theme saved - share it from Community > Themes", "انحفظ الثيم - تقدر تشاركه من المجتمع ← الثيمات"), "success", 4000)
+
+        def pick(k):
+            res = colorchooser.askcolor(cur[k], parent=w, title=k)
+            if res and res[1]:
+                cur[k] = res[1]
+                sw[k].configure(bg=res[1])
+                apply()
+        for i, (k, en, a) in enumerate(THEME_KEYS):
+            r, c = divmod(i, 2)
+            cell = tk.Frame(grid, bg=th["bg"])
+            cell.grid(row=r, column=c, sticky="ew", padx=6, pady=3)
+            grid.columnconfigure(c, weight=1)
+            s = tk.Label(cell, width=4, bg=cur[k], relief="flat", cursor="hand2", highlightthickness=1, highlightbackground=th["border"])
+            s.pack(side="right" if ar else "left")
+            s.bind("<Button-1>", lambda e, k=k: pick(k))
+            sw[k] = s
+            l = tk.Label(cell, text=visual(_A(en, a)), font=(fam, fs(10)), bg=th["bg"], fg=th["fg"], cursor="hand2")
+            l.pack(side="right" if ar else "left", padx=8)
+            l.bind("<Button-1>", lambda e, k=k: pick(k))
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(fill="x")
+        Btn(row, _A("Save theme", "احفظ الثيم"), lambda: apply(True), kind="primary", role="bg", height=32, padx=16).pack(side="left" if ar else "right")
+        Btn(row, _A("Share to community", "شاركه في المجتمع"), lambda: (apply(True), self._publish_theme()), kind="outline", role="bg", height=32,
+            padx=12).pack(side="left" if ar else "right", padx=6)
+
+    # ---- daily challenge ----
+    def _daily_nudge(self):
+        st = self._daily_state()
+        if st["last"] == daily_today() or self.cfg.get("daily_nudged") == daily_today():
+            return
+        self.cfg["daily_nudged"] = daily_today()
+        save_config(self.cfg)
+        t = DAILY_BANK[daily_pick(daily_today())]
+        self.toast((_A("Today's challenge: %s", "تحدي اليوم: %s") % _A(t[0], t[1])) + ("  ·  " + _A("streak %d", "السلسلة %d") % st["streak"] if st["streak"] else ""),
+                   "info", 8000, action=(_A("Solve", "حلّه"), self.open_daily))
+
+    def _daily_state(self):
+        d = self.cfg.setdefault("daily", {})
+        d.setdefault("streak", 0)
+        d.setdefault("best", 0)
+        d.setdefault("last", "")
+        today = daily_today()
+        yday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+        if d["last"] not in (today, yday):
+            d["streak"] = 0                                   # missed a day: the streak starts again
+        return d
+
+    def open_daily(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        anchor, just = ("e", "right") if ar else ("w", "left")
+        day = daily_today()
+        idx = daily_pick(day)
+        t_en, t_ar, d_en, d_ar, tests = DAILY_BANK[idx]
+        st = self._daily_state()
+        old = getattr(self, "_daily_w", None)
+        try:
+            if old and old.winfo_exists():
+                old.destroy()
+        except tk.TclError:
+            pass
+        w = tk.Toplevel(self.root)
+        self._daily_w = w
+        bring_front(w, self.root)
+        w.title(_A("Daily challenge", "التحدي اليومي"))
+        w.configure(bg=th["bg"], padx=24, pady=18)
+        w.geometry("600x620")
+        done = st["last"] == day
+        head = tk.Frame(w, bg=th["bg"])
+        head.pack(fill="x")
+        tk.Label(head, text=visual(_A("Daily challenge", "التحدي اليومي")) + "  ·  " + day, font=(fam, fs(10), "bold"), bg=th["bg"],
+                 fg=th["accent"]).pack(side="right" if ar else "left")
+        tk.Label(head, text=visual(_A("Streak: %d days  (best %d)", "السلسلة: %d يوم  (الأفضل %d)") % (st["streak"], st["best"])),
+                 font=(fam, fs(10), "bold"), bg=th["bg"], fg=th.get("green", th["accent"]) if done else th["fg"]).pack(side="left" if ar else "right")
+        tk.Label(w, text=visual(_A(t_en, t_ar)), font=(fam, fs(20), "bold"), bg=th["bg"], fg=th["fg"], anchor=anchor).pack(fill="x", pady=(10, 4))
+        tk.Label(w, text=visual(_A(d_en, d_ar)), font=(fam, fs(12)), bg=th["bg"], fg=th["fg"], anchor=anchor, justify=just,
+                 wraplength=540).pack(fill="x")
+        ex = tk.Frame(w, bg=th.get("panel", th["bg"]), padx=12, pady=8)
+        ex.pack(fill="x", pady=10)
+        tk.Label(ex, text=visual(_A("Example", "مثال")), font=(fam, fs(9), "bold"), bg=ex["bg"], fg=th.get("muted", th["fg"]), anchor=anchor).pack(fill="x")
+        tk.Label(ex, text="input:\n%s\n\noutput:\n%s" % tests[0], font=self.font, bg=ex["bg"], fg=th["fg"], justify="left", anchor="w").pack(fill="x")
+        res = tk.Frame(w, bg=th["bg"])
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(fill="x", pady=(4, 8))
+        res.pack(fill="both", expand=True)
+        starters = {"python": "# %s\nline = input()\n\nprint(line)\n" % t_en,
+                    "cpp": "// %s\n#include <iostream>\n#include <string>\nusing namespace std;\n\nint main() {\n    string line;\n    getline(cin, line);\n    cout << line << endl;\n    return 0;\n}\n" % t_en}
+
+        def open_in(lang):
+            ed = self.add_editor(None, starters[lang], lang)
+            ed.daily = (day, lang)
+            self.tabbar.refresh()
+
+        def check():
+            ed = self.cur
+            if not ed or not getattr(ed, "daily", None):
+                eds = [e for e in self.editors if getattr(e, "daily", None) and e.daily[0] == day]
+                ed = eds[-1] if eds else None
+            if not ed:
+                self.toast(_A("Open the challenge in Python or C++ first", "افتح التحدي بـ Python أو C++ أول"), "info")
+                return
+            for c in res.winfo_children():
+                c.destroy()
+            tk.Label(res, text=visual(_A("Checking…", "يفحص…")), font=(fam, fs(11)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(anchor=anchor)
+            code, lang = ed.get_text(), ed.daily[1]
+            q = queue.Queue()
+            threading.Thread(target=lambda: q.put(daily_check(code, lang, tests, self.cfg)), daemon=True).start()
+
+            def wait():
+                try:
+                    out = q.get_nowait()
+                except queue.Empty:
+                    return w.after(150, wait) if w.winfo_exists() else None
+                if not w.winfo_exists():
+                    return
+                for c in res.winfo_children():
+                    c.destroy()
+                if isinstance(out, str):
+                    tk.Label(res, text=out, font=self.font, bg=th["bg"], fg=th["red"], justify="left", anchor="w", wraplength=540).pack(fill="x")
+                    return
+                passed = sum(1 for o in out if o[0])
+                for okk, inp, exp, got in out:
+                    tk.Label(res, text="%s  %s → %s%s" % ("✓" if okk else "✗", inp.replace("\n", " / ")[:30], exp.replace("\n", " / ")[:30],
+                                                         "" if okk else "   (" + _A("got", "طلع") + ": " + got.replace("\n", " / ")[:40] + ")"),
+                             font=self.font, bg=th["bg"], fg=th["green"] if okk else th["red"], anchor="w").pack(fill="x")
+                if passed == len(out):
+                    s = self._daily_state()
+                    if s["last"] != day:
+                        s["streak"] += 1
+                        s["best"] = max(s["best"], s["streak"])
+                        s["last"] = day
+                        save_config(self.cfg)
+                        self.cloud_push_soon(1500)
+                    self.toast(_A("Solved! Streak: %d days", "حليته! السلسلة: %d يوم") % s["streak"], "success", 5000)
+                    self.root.after(1500, self.open_daily)
+            wait()
+        Btn(row, "Python", lambda: open_in("python"), kind="outline", role="bg", height=32, padx=14).pack(side="right" if ar else "left")
+        Btn(row, "C++", lambda: open_in("cpp"), kind="outline", role="bg", height=32, padx=14).pack(side="right" if ar else "left", padx=6)
+        Btn(row, _A("Check my solution", "افحص حلّي"), check, kind="primary", role="bg", height=32, padx=16).pack(side="left" if ar else "right")
+        if done:
+            tk.Label(res, text=visual(_A("Done for today - come back tomorrow to keep your streak.", "خلصت تحدي اليوم - ارجع بكرة عشان تكمل السلسلة.")),
+                     font=(fam, fs(11)), bg=th["bg"], fg=th.get("green", th["accent"]), anchor=anchor).pack(fill="x")
+
+    # ---- Git / GitHub ----
+    def open_git(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        git = shutil.which("git") or next((p for p in (r"C:\Program Files\Git\cmd\git.exe", "/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git")
+                                           if os.path.isfile(p)), None)
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("Source control (Git)", "التحكم بالنسخ (Git)"))
+        w.configure(bg=th["bg"], padx=20, pady=16)
+        w.geometry("680x640")
+        if not git:
+            tk.Label(w, text=visual(_A("Git isn't installed on this computer.", "Git مو مثبت على هذا الجهاز.")), font=(fam, fs(13)), bg=th["bg"], fg=th["fg"]).pack(pady=(30, 10))
+            Btn(w, _A("Download Git", "نزّل Git"), lambda: __import__("webbrowser").open("https://git-scm.com/downloads"), kind="primary", role="bg",
+                height=34, padx=16).pack()
+            return
+        folder = self.cfg.get("folder") or (os.path.dirname(self.cur.path) if self.cur and self.cur.path else "")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        head = tk.Label(w, font=(fam, fs(11), "bold"), bg=th["bg"], fg=th["accent"], anchor="e" if ar else "w")
+        head.pack(fill="x")
+        out = tk.Text(w, height=12, font=self.font, bg=th.get("panel", th["bg"]), fg=th["fg"], relief="flat", padx=10, pady=8, wrap="word")
+        msg_l = tk.Label(w, text=visual(_A("Commit message", "وصف التعديل (commit)")), font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"]),
+                         anchor="e" if ar else "w")
+        msg = self._entry(w, th["bg"])
+        row = tk.Frame(w, bg=th["bg"])
+        row2 = tk.Frame(w, bg=th["bg"])
+
+        def run(args, then=None, cwd=None):
+            out.insert("end", "$ git %s\n" % " ".join(args))
+            out.see("end")
+
+            def work():
+                try:
+                    cp = subprocess.run([git] + args, cwd=cwd or folder or None, capture_output=True, text=True, timeout=180, creationflags=flags,
+                                        env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+                    return cp.returncode, (cp.stdout + cp.stderr).strip()
+                except (OSError, subprocess.SubprocessError) as e:
+                    return 1, str(e)
+            q = queue.Queue()
+            threading.Thread(target=lambda: q.put(work()), daemon=True).start()
+
+            def wait():
+                try:
+                    rc, text = q.get_nowait()
+                except queue.Empty:
+                    return w.after(120, wait) if w.winfo_exists() else None
+                if w.winfo_exists():
+                    out.insert("end", (text or ("ok" if rc == 0 else "failed")) + "\n\n")
+                    out.see("end")
+                if then:
+                    then(rc, text)
+            wait()
+
+        def refresh(*a):
+            if not folder:
+                head.configure(text=visual(_A("Open a folder first (File > Open Folder)", "افتح مجلد أول (File ← Open Folder)")))
+                return
+            head.configure(text=folder)
+            run(["status", "--short", "--branch"])
+
+        def commit():
+            m = msg.get().strip()
+            if not m:
+                msg.focus_set()
+                self.toast(_A("Write what you changed first", "اكتب وش عدلت أول"), "info")
+                return
+            run(["add", "-A"], lambda rc, t: run(["commit", "-m", m], lambda rc2, t2: (msg.delete(0, "end"), refresh()) if rc2 == 0 else None))
+
+        def remote():
+            def go(v):
+                url = v["url"].strip()
+                if url:
+                    run(["remote", "remove", "origin"], lambda rc, t: run(["remote", "add", "origin", url], lambda rc2, t2: run(["push", "-u", "origin", "HEAD"])))
+            self._ask(_A("Connect to GitHub", "اربط مع GitHub"), [("url", _A("Repository URL (make an empty repo on github.com/new first)",
+                                                                             "رابط المستودع (سوّ مستودع فاضي في github.com/new أول)"), "https://github.com/", False)],
+                      _A("Connect and push", "اربط وارفع"), go)
+
+        def clone():
+            def go(v):
+                url = v["url"].strip()
+                if not url:
+                    return
+                dst = filedialog.askdirectory(parent=w, title=_A("Clone into which folder?", "وين تحطه؟"))
+                if dst:
+                    run(["clone", url], lambda rc, t: rc == 0 and self.open_recent_folder(os.path.join(dst, url.rstrip("/").rsplit("/", 1)[-1].replace(".git", ""))), cwd=dst)
+            self._ask(_A("Clone a repository", "انسخ مستودع"), [("url", _A("Repository URL", "رابط المستودع"), "https://github.com/", False)], _A("Clone", "انسخ"), go)
+        for txt, fn in ((_A("Commit all", "احفظ التعديلات (commit)"), commit), (_A("Push", "ارفع (push)"), lambda: run(["push"])),
+                        (_A("Pull", "اسحب (pull)"), lambda: run(["pull"])), (_A("Refresh", "تحديث"), refresh)):
+            Btn(row, txt, fn, kind="primary" if fn is commit else "outline", role="bg", height=30, padx=12).pack(side="right" if ar else "left", padx=(0, 6))
+        for txt, fn in ((_A("Start Git here (init)", "ابدأ Git هنا (init)"), lambda: run(["init"], lambda rc, t: refresh())),
+                        (_A("Connect to GitHub", "اربط مع GitHub"), remote), (_A("Clone…", "انسخ مستودع…"), clone),
+                        (_A("History", "السجل"), lambda: run(["log", "--oneline", "-15"]))):
+            Btn(row2, txt, fn, kind="ghost", role="bg", height=28, padx=10).pack(side="right" if ar else "left", padx=(0, 4))
+        msg_l.pack(fill="x", pady=(10, 2))
+        msg.pack(fill="x", ipady=5)
+        row.pack(fill="x", pady=8)
+        row2.pack(fill="x")
+        out.pack(fill="both", expand=True, pady=(8, 0))
+        msg.bind("<Return>", lambda e: commit())
+        refresh()
 
     # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
     ADMIN_HASH = "c072145b16e5b564c5d76a33616caaa2186a1a0ef9d7831e0a9991b0e685742b"
@@ -12198,6 +12980,7 @@ class App(AppCloudMixin):
         except Exception:
             pass
         self.cfg = load_config()
+        register_custom_themes(self.cfg)
         self._prev_build = self.cfg.get("seen_build", 0 if os.path.exists(CONFIG_PATH) else None)   # None = first start ever
         self.cfg["seen_build"] = APP_BUILD
         if safe:
@@ -13079,6 +13862,7 @@ class App(AppCloudMixin):
                     ("Open Recent…", "", self._recent_menu), None,
                     ("Save", "Ctrl+S", self.save), ("Save As…", "Ctrl+Shift+S", self.save_as), ("Save All", "", self.save_all), None,
                     ("Account & friends", "", lambda: self.open_account("friends")), ("Code rooms", "", lambda: self.open_account("rooms")),
+                    ("Community", "", self.open_community),
                     *([("Admin panel", "", self.open_admin)] if self.cloud.s.get("admin") and self.cloud.signed_in() else []),
                     ("File history…", "", self.open_history), ("Restart Legend Code", "", self.restart_app),
                     None,
@@ -13124,7 +13908,9 @@ class App(AppCloudMixin):
         if name == "Tools":
             X = self._xform
             return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
-                    ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
+                    ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), None,
+                    ("Community", "", self.open_community), ("Daily challenge", "", self.open_daily), ("Theme editor", "", self.open_theme_editor),
+                    ("Source control (Git)", "", self.open_git), ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
                     ("Remove duplicate lines", "", lambda: X(lambda t: "\n".join(dict.fromkeys(t.split("\n"))))),
                     ("Trim trailing spaces", "", lambda: X(lambda t: "\n".join(l.rstrip() for l in t.split("\n")))),
                     ("Tabs to spaces", "", lambda: X(lambda t: t.expandtabs(int(self.cfg.get("tab_size", 4))))), None,

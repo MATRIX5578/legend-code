@@ -1,9 +1,9 @@
-## Legend Code 3.0.40 — The Big Update, part 1 (التحديث الكبير - الجزء 1)
+## Legend Code 3.0.41 — The Big Update, part 2 (التحديث الكبير - الجزء 2)
 
-- Live error checking while you type (Python and C++): red/yellow underlines, hover for the reason, listed in Problems.
-- File history: every save keeps a version; compare and restore from File > File history.
-- Live preview for HTML and Markdown (Ctrl+Shift+V), updating in your browser as you type.
-- Restart button, beta update channel, optional crash reports, first-run tour.
-- Mac: hover-opened menus close when the mouse leaves; tooltips can't get stuck. Lighter Liquid Glass rendering.
+- Community: chat, publish and play games made in Legend Engine, share themes (File > Community).
+- Daily challenge with automatic checking (Python or C++) and a day streak.
+- Theme editor: build your own theme and share it.
+- Code rooms: see where each friend is typing, with their name.
+- Git and GitHub without the terminal: commit, push, pull, clone, connect to GitHub (Tools > Source control).
 
 Tested by Rayan X · By حسان / MATRIX

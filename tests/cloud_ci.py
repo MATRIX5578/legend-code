@@ -59,4 +59,17 @@ req = _u.Request(g["SUPA_URL"] + "/rest/v1/crash_reports", data=_j.dumps({"build
 _u.urlopen(req, timeout=15).close(); print("anonymous crash report accepted")
 assert A._http("GET", "/rest/v1/crash_reports?select=id&limit=5") == [], "non-admin can read crash reports"
 print("non-admin cannot read crash reports")
+m = A._http("POST", "/rest/v1/community_messages", {"user_id": A.uid, "body": "ci hello %s" % tag}, prefer="return=representation")[0]
+assert any(x["id"] == m["id"] for x in B._http("GET", "/rest/v1/community_messages?select=id&order=id.desc&limit=20")), "B can't read chat"
+B._http("DELETE", "/rest/v1/community_messages?id=eq.%d" % m["id"])
+assert A._http("GET", "/rest/v1/community_messages?id=eq.%d&select=id" % m["id"]), "B deleted A's message!"
+A._http("DELETE", "/rest/v1/community_messages?id=eq.%d" % m["id"]); print("chat: read by all, only the author/admin can delete")
+try:
+    A._http("POST", "/rest/v1/community_posts", {"user_id": A.uid, "kind": "game", "title": "x", "content": "{}", "downloads": 999}); print("FAKE DOWNLOADS ALLOWED (bad)"); sys.exit(1)
+except g["CloudError"]:
+    print("cannot fake download counts")
+pid = A._http("POST", "/rest/v1/community_posts", {"user_id": A.uid, "kind": "theme", "title": "ci theme", "content": "{}"}, prefer="return=representation")[0]["id"]
+B._http("POST", "/rest/v1/rpc/post_downloaded", {"p": pid})
+assert B._http("GET", "/rest/v1/community_posts?id=eq.%d&select=downloads" % pid)[0]["downloads"] == 1
+A._http("DELETE", "/rest/v1/community_posts?id=eq.%d" % pid); print("posts ok")
 print("CLOUD CI PASSED")
