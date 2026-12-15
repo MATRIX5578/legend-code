@@ -11407,8 +11407,8 @@ class AppCloudMixin:
         save_config(self.cfg)
         home = os.path.expanduser("~")
         chunk = chunk.replace(home, "~").replace(home.replace("\\", "/"), "~")
-        parts = [p.strip() for p in re.split(r"\n(?=\[\d{4}-\d\d-\d\d|\d{4}-\d\d-\d\d \d\d:|=====|Traceback \(most recent)", chunk) if p.strip()]
-        parts = [p for p in parts if "Error" in p or "Exception" in p or "Traceback" in p][-3:]
+        parts = [p.strip() for p in re.split(r"\n(?=--- |\[\d{4}-\d\d-\d\d )", chunk) if p.strip()]
+        parts = [p for p in parts if "Error" in p or "Exception" in p or "Traceback" in p or "too long" in p][-3:]
         if not parts:
             return
         import platform
@@ -11795,7 +11795,41 @@ class AppCloudMixin:
             lst.pack(fill="both", expand=True, pady=(12, 0))
             load()
 
-        pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users),
+        def crashes():
+            def ok(rows):
+                f = scroller()
+                if not rows:
+                    note(_A("No crash reports. Nice.", "ما فيه تقارير أعطال."))
+                    return
+                groups = {}
+                for r in rows:
+                    tr_ = (r.get("trace") or "").strip().splitlines()
+                    key = tr_[-1][:140] if tr_ else "?"
+                    groups.setdefault(key, []).append(r)
+                tk.Label(f, text=visual(_A("%d reports, %d different errors", "%d تقرير، %d خطأ مختلف") % (len(rows), len(groups))),
+                         font=(fam, fs(10)), bg=bg, fg=th.get("muted", th["fg"])).pack(anchor="e" if ar else "w")
+                for key, rs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+                    builds = sorted({x.get("build") for x in rs if x.get("build")})
+                    r = self._acct_row(f, key, "×%d  ·  build %s  ·  %s" % (len(rs), ",".join(map(str, builds[-4:])), (rs[0].get("os") or "")))
+
+                    def view(rs=rs):
+                        v = tk.Toplevel(w)
+                        bring_front(v, w)
+                        v.title(_A("Crash report", "تقرير عطل"))
+                        v.geometry("860x520")
+                        t = tk.Text(v, font=self.font, bg=th.get("panel", bg), fg=th["fg"], relief="flat", wrap="none", padx=12, pady=10)
+                        t.pack(fill="both", expand=True)
+                        t.insert("1.0", rs[0].get("trace") or "")
+
+                    def drop(rs=rs):
+                        ids = ",".join(str(x["id"]) for x in rs)
+                        C.call(lambda: C._http("DELETE", "/rest/v1/crash_reports?id=in.(%s)" % ids), lambda x: crashes(), lambda m: self.toast(m, "error"))
+                    self._acct_btn(r, _A("View", "عرض"), view, "primary")
+                    self._acct_btn(r, _A("Fixed - delete", "انصلح - احذف"), drop)
+            note(_A("Loading…", "يحمّل…"))
+            C.call(lambda: C._http("GET", "/rest/v1/crash_reports?select=id,build,os,trace,created_at&order=id.desc&limit=300") or [], ok, fail)
+
+        pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users), ("crashes", _A("Crashes", "الأعطال"), crashes),
                  ("rooms", _A("All rooms", "كل الغرف"), rooms), ("announce", _A("Announcement", "إعلان"), announce))
 
         def show(k):
