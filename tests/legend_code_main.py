@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 39                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 40                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -10969,17 +10969,16 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Accounts: sign in and your work, settings and academy progress follow you to any device - or just continue as a guest.",
-     "الحسابات: سجّل دخول وتنتقل أعمالك وإعداداتك وتقدمك في الأكاديمية لأي جهاز، أو ادخل كضيف عادي."),
-    ("Friends and rooms: add a friend by username, invite them to a room and write the same code together, live.",
-     "الأصدقاء والغرف: أضف صديقك باسم المستخدم، ادعه لغرفة واكتبوا نفس الكود مع بعض مباشرة."),
-    ("A new Academy: a cleaner look, an explanation for every line you type and every mistake you make, and clear round steps.",
-     "أكاديمية جديدة: شكل أنظف، شرح لكل سطر تكتبه ولكل غلطة، ومراحل الجولات واضحة."),
-    ("A short start-up animation on Windows and Mac.", "أنيميشن تشغيل قصير على الويندوز والماك."),
-    ("Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name.",
-     "الانتقال لدالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح."),
-    ("Fixes: side panels close properly again, and the Academy no longer freezes for new users.",
-     "إصلاحات: اللوحات الجانبية صارت تتقفل صح، والأكاديمية ما تعلق مع المستخدمين الجدد."),
+    ("Live error checking: mistakes are underlined while you type (Python and C++) - hover one to see what's wrong.",
+     "كشف الأخطاء وأنت تكتب: خط تحت الغلط في بايثون و C++ - وقّف الماوس عليه ويقول لك وش المشكلة."),
+    ("File history: every save keeps a version - File > File history to compare and bring one back.",
+     "سجل النسخ: كل حفظ يحفظ نسخة - من File ← سجل النسخ تقارن وترجّع أي نسخة."),
+    ("Live preview for HTML and Markdown (Ctrl+Shift+V): the page updates in your browser as you type.",
+     "معاينة مباشرة لـ HTML و Markdown (Ctrl+Shift+V): الصفحة تتحدث في المتصفح وأنت تكتب."),
+    ("Restart button (File > Restart), beta updates and crash reports in Settings, and a short tour for new users.",
+     "زر إعادة التشغيل (File)، والنسخ التجريبية وتقارير الأعطال في الإعدادات، وجولة تعريفية للمستخدم الجديد."),
+    ("Mac: menus opened by hovering now close when the mouse leaves. Tooltips no longer get stuck. Lighter Liquid Glass.",
+     "ماك: القوائم اللي تنفتح بالتأشير صارت تتقفل لما يطلع الماوس، والتلميحات ما تعلق. والزجاج صار أخف."),
 )
 
 
@@ -11091,7 +11090,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Enhanced Update", "التحديث المحسن")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - part 1", "التحديث الكبير - الجزء 1")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))

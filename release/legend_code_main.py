@@ -50,7 +50,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 39                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 40                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -219,7 +219,8 @@ STR_AR.update({
     "Press F5 to run": "اضغط F5 للتشغيل", "Running…": "يعمل…", "Building…": "جاري البناء…", "Build OK": "تم البناء",
     "Build failed": "فشل البناء", "Stopped": "متوقف", "Finished": "انتهى", "Language mode": "لغة الملف",
     "Compilers found on this PC": "المترجمات الموجودة على هذا الجهاز", "Indentation": "المسافات البادئة", "AI provider": "مزوّد المساعد",
-    "✔ No syntax errors": "✔ لا أخطاء في الصياغة", "Hide panel (Ctrl+J)": "إخفاء اللوحة (Ctrl+J)", "Clear": "مسح",
+    "✔ No syntax errors": "✔ لا أخطاء في الصياغة", "'%s' is not defined - a typo, or it is used before it gets a value?": "'%s' مو معرّف - غلط في الكتابة، أو تستخدمه قبل ما تعطيه قيمة؟",
+    "'%s' is imported but never used": "'%s' مستورد بس ما استخدمته", "Hide panel (Ctrl+J)": "إخفاء اللوحة (Ctrl+J)", "Clear": "مسح",
     "Build successful": "تم البناء بنجاح", "Build failed - click an error to jump to it": "فشل البناء - اضغط على خطأ للانتقال إليه",
     "Open a file first": "افتح ملفًا أولًا", "Open the file with the error first": "افتح الملف الذي فيه الخطأ أولًا",
     "That folder no longer exists": "هذا المجلد لم يعد موجودًا", "Input closed (EOF sent)": "تم إغلاق الإدخال",
@@ -833,7 +834,8 @@ def lg_rect(c, x1, y1, x2, y2, r, th, tint=None, tint_a=0.0, k=0.0, m=None, lift
     if x2 - x1 < 4 or y2 - y1 < 4:
         return
     m = int(m if m is not None else 8)
-    img = lg_photo(x2 - x1, y2 - y1, r, th["dark"], tint, tint_a, wall, ox, oy, round(k * 4) / 4.0, m, round(lift * 4) / 4.0)
+    # few distinct states -> few renders (each costs a few ms): hover glow in halves, tint in steps of 0.05
+    img = lg_photo(x2 - x1, y2 - y1, r, th["dark"], tint, round(tint_a * 20) / 20.0, wall, ox, oy, round(k * 2) / 2.0, m, round(lift * 2) / 2.0)
     if not hasattr(c, "_imgs"):
         c._imgs = []
     c._imgs.append(img)
@@ -3135,6 +3137,276 @@ class Anim:
 ANIM = [None]
 
 
+def py_lint(src):
+    """Live checks for Python from the AST alone (no extra packages): names used but never defined anywhere
+    (typos like `pritn`) and imports that are never used. Returns [(line, col, end_col, kind, message)]."""
+    import ast
+    import builtins
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    bound = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__builtins__", "__spec__", "__loader__", "__package__",
+                                 "__annotations__", "__dict__", "__class__", "__debug__", "self", "cls", "__path__", "reveal_type"}
+    imported, used, star = {}, set(), False
+    all_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            a = node.args
+            for x in getattr(a, "posonlyargs", []) + a.args + a.kwonlyargs + [a.vararg, a.kwarg]:
+                if x is not None:
+                    bound.add(x.arg)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for al in node.names:
+                if al.name == "*":
+                    star = True
+                    continue
+                nm = (al.asname or al.name).split(".")[0]
+                bound.add(nm)
+                if not (isinstance(node, ast.ImportFrom) and node.module == "__future__"):
+                    imported.setdefault(nm, (node.lineno, node.col_offset))
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                bound.add(node.id)
+            else:
+                used.add(node.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, ast.Attribute):
+            pass
+        elif hasattr(ast, "MatchAs") and isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bound.add(node.name)
+        elif hasattr(ast, "MatchMapping") and isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) < 60:
+            all_names.add(node.value)                  # names listed in __all__ / strings count as used
+        elif hasattr(ast, "TypeVar") and isinstance(node, getattr(ast, "TypeVar")):
+            bound.add(node.name)
+    out = []
+    if not star:
+        seen = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in bound:
+                key = (node.lineno, node.col_offset)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((node.lineno, node.col_offset, node.col_offset + len(node.id), "warning",
+                            tr("'%s' is not defined - a typo, or it is used before it gets a value?") % node.id))
+    for nm, (ln, col) in imported.items():
+        if nm not in used and nm not in all_names:
+            out.append((ln, col, col + 6, "hint", tr("'%s' is imported but never used") % nm))
+    out.sort()
+    return out[:200]
+
+
+def cpp_check(src, compiler):
+    """Compile-check C/C++ text without building it (g++ -fsyntax-only). Returns [(line, col, end, kind, msg)]."""
+    try:
+        cp = subprocess.run([compiler, "-fsyntax-only", "-x", "c++", "-std=c++17", "-fdiagnostics-color=never", "-"],
+                            input=src, capture_output=True, text=True, timeout=12,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = []
+    for m in re.finditer(r"^<stdin>:(\d+):(\d+):\s*(fatal error|error|warning):\s*(.+)$", cp.stderr, re.M):
+        ln, col = int(m.group(1)), max(0, int(m.group(2)) - 1)
+        out.append((ln, col, col + 1, "error" if "error" in m.group(3) else "warning", m.group(4).strip()))
+    return out[:100]
+
+
+HISTORY_DIR = os.path.join(HOME, ".legend_history")
+BETA_BASE = "https://github.com/MATRIX5578/legend-code/releases/download/beta/"
+
+
+def history_dir(path):
+    return os.path.join(HISTORY_DIR, hashlib.sha1(os.path.normcase(os.path.abspath(path)).encode("utf-8")).hexdigest()[:16])
+
+
+def history_add(path, text):
+    """Keep a copy of a saved file (one per save, newest 60, nothing older than 30 days)."""
+    try:
+        d = history_dir(path)
+        os.makedirs(d, exist_ok=True)
+        vs = sorted(f for f in os.listdir(d) if f.endswith(".txt"))
+        if vs:
+            with open(os.path.join(d, vs[-1]), encoding="utf-8") as f:
+                if f.read() == text:
+                    return
+        name = time.strftime("%Y%m%d-%H%M%S") + "-%03d.txt" % (int(time.time() * 1000) % 1000)
+        with open(os.path.join(d, name), "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        with open(os.path.join(d, "path.txt"), "w", encoding="utf-8") as f:
+            f.write(os.path.abspath(path))
+        vs.append(name)
+        old = time.time() - 30 * 86400
+        for i, v in enumerate(vs):
+            p = os.path.join(d, v)
+            if i < len(vs) - 60 or os.path.getmtime(p) < old:
+                os.remove(p)
+    except (OSError, UnicodeError):
+        pass
+
+
+def history_list(path):
+    d = history_dir(path)
+    try:
+        vs = sorted((f for f in os.listdir(d) if f.endswith(".txt") and f != "path.txt"), reverse=True)
+    except OSError:
+        return []
+    return [os.path.join(d, v) for v in vs]
+
+
+def md_to_html(md):
+    """Small Markdown renderer for the live preview: headings, emphasis, code, lists, quotes, links, images, tables, rules."""
+    import html as H
+    out, lines, i = [], md.replace("\r\n", "\n").split("\n"), 0
+
+    def inline(s):
+        s = H.escape(s, quote=False)
+        s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+        s = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", r'<img alt="\1" src="\2">', s)
+        s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r'<a href="\2">\1</a>', s)
+        s = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: "<b>%s</b>" % (m.group(1) or m.group(2)), s)
+        s = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), s)
+        s = re.sub(r"~~(.+?)~~", r"<s>\1</s>", s)
+        return s
+    while i < len(lines):
+        ln = lines[i]
+        if ln.strip().startswith("```"):
+            lang = ln.strip()[3:].strip()
+            buf = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                buf.append(lines[i])
+                i += 1
+            out.append('<pre><code class="%s">%s</code></pre>' % (H.escape(lang), H.escape("\n".join(buf))))
+            i += 1
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", ln)
+        if m:
+            out.append("<h%d>%s</h%d>" % (len(m.group(1)), inline(m.group(2)), len(m.group(1))))
+        elif re.match(r"^\s*([-*_])\s*\1\s*\1[\s\1]*$", ln):
+            out.append("<hr>")
+        elif ln.startswith(">"):
+            buf = []
+            while i < len(lines) and lines[i].startswith(">"):
+                buf.append(lines[i].lstrip(">").strip())
+                i += 1
+            out.append("<blockquote>%s</blockquote>" % inline(" ".join(buf)))
+            continue
+        elif "|" in ln and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-{2,}", lines[i + 1]):
+            cells = lambda r: [c.strip() for c in r.strip().strip("|").split("|")]
+            rows = ["<tr>%s</tr>" % "".join("<th>%s</th>" % inline(c) for c in cells(ln))]
+            i += 2
+            while i < len(lines) and "|" in lines[i]:
+                rows.append("<tr>%s</tr>" % "".join("<td>%s</td>" % inline(c) for c in cells(lines[i])))
+                i += 1
+            out.append("<table>%s</table>" % "".join(rows))
+            continue
+        elif re.match(r"^\s*([-*+]|\d+[.)])\s+", ln):
+            ordered = bool(re.match(r"^\s*\d", ln))
+            items = []
+            while i < len(lines) and re.match(r"^\s*([-*+]|\d+[.)])\s+", lines[i]):
+                t = re.sub(r"^\s*([-*+]|\d+[.)])\s+", "", lines[i])
+                t = re.sub(r"^\[ \]\s*", "☐ ", re.sub(r"^\[[xX]\]\s*", "☑ ", t))
+                items.append("<li>%s</li>" % inline(t))
+                i += 1
+            out.append("<%s>%s</%s>" % ("ol" if ordered else "ul", "".join(items), "ol" if ordered else "ul"))
+            continue
+        elif ln.strip():
+            buf = [ln]
+            while i + 1 < len(lines) and lines[i + 1].strip() and not re.match(r"^(#|```|>|\s*([-*+]|\d+[.)])\s)", lines[i + 1]):
+                i += 1
+                buf.append(lines[i])
+            out.append("<p>%s</p>" % inline(" ".join(b.strip() for b in buf)))
+        i += 1
+    return "\n".join(out)
+
+
+class LivePreview:
+    """Live preview of HTML and Markdown in the system browser: a tiny local server shows the *unsaved* editor text
+    and the page reloads itself a moment after you type."""
+
+    def __init__(self, app):
+        import http.server
+        self.app, self.rev, self.ed = app, 0, None
+        me = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                p = urllib.parse.urlparse(self.path).path
+                if p == "/__rev":
+                    return self._send(200, str(me.rev).encode(), "text/plain")
+                if p in ("/", "/__preview"):
+                    return self._send(200, me.page().encode("utf-8"), "text/html; charset=utf-8")
+                base = me.base_dir()                       # images, css and scripts next to the file
+                fp = os.path.abspath(os.path.join(base, urllib.parse.unquote(p.lstrip("/"))))
+                if base and fp.startswith(os.path.abspath(base) + os.sep) and os.path.isfile(fp):
+                    import mimetypes
+                    with open(fp, "rb") as f:
+                        return self._send(200, f.read(), mimetypes.guess_type(fp)[0] or "application/octet-stream")
+                self._send(404, b"not found", "text/plain")
+
+            def _send(self, code, body, ctype):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def base_dir(self):
+        ed = self.ed
+        return os.path.dirname(ed.path) if ed is not None and getattr(ed, "path", None) else ""
+
+    RELOAD = ("<script>(function(){var r=null;setInterval(function(){fetch('/__rev').then(function(x){return x.text()})"
+              ".then(function(v){if(r===null)r=v;else if(v!==r)location.reload()}).catch(function(){})},600)})();</script>")
+
+    def page(self):
+        ed = self.ed
+        try:
+            text = ed.get_text() if ed is not None else ""
+        except tk.TclError:
+            text = ""
+        name = (ed.title() if ed is not None else "") or ""
+        if name.lower().endswith((".md", ".markdown")):
+            th = self.app.theme
+            css = ("body{font:16px/1.6 -apple-system,Segoe UI,Tahoma,sans-serif;max-width:860px;margin:40px auto;padding:0 24px;"
+                   "background:%s;color:%s}a{color:%s}code{background:rgba(127,127,127,.18);padding:2px 5px;border-radius:5px;font-family:Consolas,Menlo,monospace}"
+                   "pre{background:rgba(127,127,127,.14);padding:14px;border-radius:10px;overflow:auto}pre code{background:none;padding:0}"
+                   "blockquote{border-left:4px solid %s;margin:0;padding:4px 16px;opacity:.85}table{border-collapse:collapse}"
+                   "td,th{border:1px solid rgba(127,127,127,.35);padding:6px 10px}img{max-width:100%%}h1,h2{border-bottom:1px solid rgba(127,127,127,.25);padding-bottom:.3em}"
+                   % (th["bg"], th["fg"], th["accent"], th["accent"]))
+            return ('<!doctype html><html dir="auto"><head><meta charset="utf-8"><title>%s</title><style>%s</style></head><body dir="auto">%s%s</body></html>'
+                    % (name, css, md_to_html(text), self.RELOAD))
+        low = text.lower()
+        if "</body>" in low:
+            k = low.rfind("</body>")
+            return text[:k] + self.RELOAD + text[k:]
+        return text + self.RELOAD
+
+    def show(self, ed):
+        self.ed = ed
+        self.rev += 1
+        import webbrowser
+        webbrowser.open("http://127.0.0.1:%d/" % self.port)
+
+    def changed(self, ed):
+        if ed is self.ed:
+            self.rev += 1
+
+
 def pane_shown(paned, w):
     """panes() gives Tcl objects (not str) on some Tk builds, so compare names as strings."""
     try:
@@ -3520,8 +3792,24 @@ class Tooltip:
                 x, y = self.w.winfo_rootx(), self.w.winfo_rooty() + self.w.winfo_height() + 6
             tw.geometry("+%d+%d" % (x, y))
             self.tw = tw
+            self.w.after(250, self._watch)
         except Exception:
             self.tw = None
+
+    def _watch(self):
+        """macOS doesn't always send <Leave> (for example when a menu covers the button): hide once the pointer is away."""
+        if self.tw is None:
+            return
+        try:
+            px, py = self.w.winfo_pointerxy()
+            x0, y0 = self.w.winfo_rootx(), self.w.winfo_rooty()
+            inside = x0 <= px < x0 + self.w.winfo_width() and y0 <= py < y0 + self.w.winfo_height()
+            if not inside or not self.w.winfo_viewable():
+                self._leave()
+                return
+            self.w.after(250, self._watch)
+        except tk.TclError:
+            self._leave()
 
 
 # ---- buttons ----------------------------------------------------------------
@@ -4312,6 +4600,9 @@ class Editor(tk.Frame):
         t.bind("<KeyPress>", self._on_keypress)
         self.app._ctrl_hook(t)
         t.bind("<KeyRelease>", self._on_keyrelease)
+        t.bind("<Motion>", self._lint_hover, add="+")
+        t.bind("<Leave>", lambda e: self._lint_tip_hide(), add="+")
+        t.bind("<KeyPress>", lambda e: self._lint_tip_hide() if getattr(self, "_lt", None) is not None else None, add="+")
         t.bind("<ButtonRelease-1>", lambda e: self.on_cursor())
         t.bind("<Button-1>", lambda e: (self.popup.hide(), self.app.close_popup()))
         t.bind("<FocusOut>", lambda e: self.popup.hide())
@@ -4368,6 +4659,11 @@ class Editor(tk.Frame):
         t.tag_configure("curline", background=th["cur"])
         t.tag_configure("runerr", background=th["err"])
         t.tag_configure("synerr", background=th["err"])
+        for tag, col in (("lint_err", th["red"]), ("lint_warn", th["yellow"]), ("lint_hint", th.get("muted", th["fg"]))):
+            try:
+                t.tag_configure(tag, underline=True, underlinefg=col)
+            except tk.TclError:
+                t.tag_configure(tag, underline=True)
         t.tag_configure("bracket", background=th["bracket"])
         t.tag_configure("match", background=th["match"])
         t.tag_configure("matchcur", background=th["accent"], foreground=th["accent_fg"])
@@ -4450,6 +4746,9 @@ class Editor(tk.Frame):
         rm = getattr(self, "room", None)
         if rm is not None:
             rm.local_changed()
+        pv = getattr(self.app, "_preview", None)
+        if pv is not None and pv.ed is self:
+            pv.changed(self)
         if not self.dirty:
             self.dirty = True
             self.app.tabbar.refresh()
@@ -4516,12 +4815,113 @@ class Editor(tk.Frame):
                 if e.lineno:
                     self.syn_line = e.lineno
                     t.tag_add("synerr", "%d.0" % e.lineno, "%d.0" % (e.lineno + 1))
+                    try:
+                        c0 = max(0, (e.offset or 1) - 1)
+                        t.tag_add("lint_err", "%d.%d" % (e.lineno, c0), "%d.%d" % (e.lineno, c0 + max(1, (getattr(e, "end_offset", 0) or 0) - c0 - 1)))
+                    except (tk.TclError, TypeError):
+                        pass
                 self.syn_msg = "%s (line %s)" % (e.msg, e.lineno)
             except Exception:
                 pass
+        self.lint = []
+        for tag in ("lint_err", "lint_warn", "lint_hint"):
+            if tag != "lint_err" or not self.syn_line:
+                t.tag_remove(tag, "1.0", "end")
+        if self.lang == "python" and not self.syn_line and self.app.cfg.get("live_errors", True) and int(t.index("end-1c").split(".")[0]) <= 4000:
+            self.lint = py_lint(self.get_text())
+            self._paint_lint()
+        elif self.lang in ("cpp", "c") and self.app.cfg.get("live_errors", True):
+            self._cpp_check_soon()
         self.schedule_ln()
         self.app.update_status()
         self.app.update_problems_syntax(self)
+
+    def _paint_lint(self):
+        t = self.text
+        for tag in ("lint_err", "lint_warn", "lint_hint"):
+            if tag != "lint_err" or not self.syn_line:
+                t.tag_remove(tag, "1.0", "end")
+        for ln, c0, c1, kind, msg in self.lint:
+            tag = {"error": "lint_err", "warning": "lint_warn"}.get(kind, "lint_hint")
+            try:
+                t.tag_add(tag, "%d.%d" % (ln, c0), "%d.%d" % (ln, max(c1, c0 + 1)))
+            except tk.TclError:
+                pass
+        self.app.update_problems_syntax(self)
+
+    def _cpp_check_soon(self):
+        try:
+            cc = find_cxx(self.app.cfg)
+        except Exception:
+            cc = shutil.which("g++") or shutil.which("clang++")
+        if not cc or getattr(self, "_cpp_busy", False):
+            return
+        src, rev = self.get_text(), self.rev
+        self._cpp_busy = True
+
+        def work():
+            res = cpp_check(src, cc)
+            try:
+                self.after(0, lambda: done(res))
+            except (tk.TclError, RuntimeError):
+                pass
+
+        def done(res):
+            self._cpp_busy = False
+            if res is None or rev != self.rev:
+                return
+            self.lint = res
+            self._paint_lint()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _lint_hover(self, e):
+        if getattr(self, "_lt_job", None):
+            self.after_cancel(self._lt_job)
+        self._lt_job = self.after(380, lambda x=e.x, y=e.y: self._lint_tip(x, y))
+
+    def _lint_tip(self, x, y):
+        self._lt_job = None
+        msg = self.lint_at("@%d,%d" % (x, y))
+        if not msg:
+            self._lint_tip_hide()
+            return
+        if getattr(self, "_lt_msg", None) == msg and getattr(self, "_lt", None) is not None:
+            return
+        self._lint_tip_hide()
+        th = T()
+        try:
+            tw = tk.Toplevel(self.text)
+            tw.wm_overrideredirect(True)
+            tw.configure(bg=th["border"])
+            tk.Label(tw, text=visual(msg), bg=th["pop"], fg=th["fg"], padx=10, pady=5, wraplength=460, justify="left",
+                     font=("Segoe UI" if IS_WIN else "TkDefaultFont", fs(10))).pack(padx=1, pady=1)
+            tw.geometry("+%d+%d" % (self.text.winfo_rootx() + x + 12, self.text.winfo_rooty() + y + 18))
+            self._lt, self._lt_msg = tw, msg
+            self.after(6000, self._lint_tip_hide)
+        except tk.TclError:
+            self._lt = None
+
+    def _lint_tip_hide(self):
+        tw = getattr(self, "_lt", None)
+        self._lt, self._lt_msg = None, None
+        if tw is not None:
+            try:
+                tw.destroy()
+            except tk.TclError:
+                pass
+
+    def lint_at(self, index):
+        """Message of the live error/warning under a text index, if any."""
+        try:
+            ln, col = map(int, self.text.index(index).split("."))
+        except (tk.TclError, ValueError):
+            return None
+        if self.syn_line == ln and self.syn_msg:
+            return self.syn_msg
+        for l, c0, c1, kind, msg in getattr(self, "lint", []):
+            if l == ln and c0 <= col <= max(c1, c0 + 1):
+                return msg
+        return None
 
     def set_run_errors(self, lines):
         self.clear_run_errors()
@@ -7069,14 +7469,14 @@ class CardStrip(tk.Canvas):
             self.create_text(x0 + 16, y0 + 94, text=visual(K(tr(hint))), anchor="w", fill=fz(th["muted"]), font=f_s)
         if warm and getattr(self, "_warm_key", None) != (wall.key, tuple(warm)):
             self._warm_key = (wall.key, tuple(warm))             # render the hover states ahead, one per idle moment
-            jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.25, .5, .75, 1.0)]
+            jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.5, 1.0)]
 
             def step(dark=th["dark"]):
                 if jobs and self._warm_key[0] == wall.key:
                     w_, h_, ox_, oy_, q = jobs.pop(0)
                     lg_photo(w_, h_, R(16), dark, None, 0.0, wall, ox_, oy_, q, 10, q)
-                    self.after(15, step)
-            self.after(300, step)
+                    self.after(90, step)
+            self.after(2500, step)
 
     retheme = paint
 
@@ -7386,7 +7786,11 @@ ACADEMY_TOPICS = {
             "Structs", "Maps", "Prime numbers", "Classes", "Binary search"],
 }
 STR_AR.update({
-    "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "Code rooms": "غرف الكود", "What's New": "وش الجديد",
+    "Account & friends": "الحساب والأصدقاء", "Admin panel": "لوحة المدير", "File history…": "سجل النسخ…", "Restart Legend Code": "إعادة تشغيل البرنامج",
+    "Live preview (HTML / Markdown)": "معاينة مباشرة (HTML / Markdown)", "Take the tour again": "الجولة التعريفية",
+    "Beta updates": "النسخ التجريبية", "Get new versions early, before everyone else. They may have bugs - tell us about them.": "تجيك النسخ الجديدة قبل الكل. ممكن فيها أخطاء - بلّغنا عنها.",
+    "Send crash reports": "إرسال تقارير الأعطال", "If the app hits an error, send only the error text (no code or files) so it gets fixed.": "إذا صار خطأ في البرنامج، يرسل نص الخطأ بس (بدون كود أو ملفات) عشان ينصلح.",
+    "Live error checking": "كشف الأخطاء وأنت تكتب", "Underline mistakes while you type: red for errors, yellow for likely mistakes.": "يحط خط تحت الأخطاء وأنت تكتب: أحمر للأخطاء وأصفر للأخطاء المحتملة.", "Code rooms": "غرف الكود", "What's New": "وش الجديد",
     "Variables and printing": "المتغيرات والطباعة", "Conditions and loops": "الشروط والحلقات", "Functions and lists": "الدوال والقوائم",
     "Dictionaries and while": "القواميس و while", "Thinking in functions": "التفكير بالدوال", "Classes": "الكلاسات",
     "Comprehensions": "الكتابة المختصرة للقوائم", "Recursion and memory": "الاستدعاء الذاتي والذاكرة", "Files and errors": "الملفات والأخطاء",
@@ -10565,17 +10969,16 @@ class RoomSession:
 
 
 ENHANCED_NOTES = (
-    ("Accounts: sign in and your work, settings and academy progress follow you to any device - or just continue as a guest.",
-     "الحسابات: سجّل دخول وتنتقل أعمالك وإعداداتك وتقدمك في الأكاديمية لأي جهاز، أو ادخل كضيف عادي."),
-    ("Friends and rooms: add a friend by username, invite them to a room and write the same code together, live.",
-     "الأصدقاء والغرف: أضف صديقك باسم المستخدم، ادعه لغرفة واكتبوا نفس الكود مع بعض مباشرة."),
-    ("A new Academy: a cleaner look, an explanation for every line you type and every mistake you make, and clear round steps.",
-     "أكاديمية جديدة: شكل أنظف، شرح لكل سطر تكتبه ولكل غلطة، ومراحل الجولات واضحة."),
-    ("A short start-up animation on Windows and Mac.", "أنيميشن تشغيل قصير على الويندوز والماك."),
-    ("Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name.",
-     "الانتقال لدالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح."),
-    ("Fixes: side panels close properly again, and the Academy no longer freezes for new users.",
-     "إصلاحات: اللوحات الجانبية صارت تتقفل صح، والأكاديمية ما تعلق مع المستخدمين الجدد."),
+    ("Live error checking: mistakes are underlined while you type (Python and C++) - hover one to see what's wrong.",
+     "كشف الأخطاء وأنت تكتب: خط تحت الغلط في بايثون و C++ - وقّف الماوس عليه ويقول لك وش المشكلة."),
+    ("File history: every save keeps a version - File > File history to compare and bring one back.",
+     "سجل النسخ: كل حفظ يحفظ نسخة - من File ← سجل النسخ تقارن وترجّع أي نسخة."),
+    ("Live preview for HTML and Markdown (Ctrl+Shift+V): the page updates in your browser as you type.",
+     "معاينة مباشرة لـ HTML و Markdown (Ctrl+Shift+V): الصفحة تتحدث في المتصفح وأنت تكتب."),
+    ("Restart button (File > Restart), beta updates and crash reports in Settings, and a short tour for new users.",
+     "زر إعادة التشغيل (File)، والنسخ التجريبية وتقارير الأعطال في الإعدادات، وجولة تعريفية للمستخدم الجديد."),
+    ("Mac: menus opened by hovering now close when the mouse leaves. Tooltips no longer get stuck. Lighter Liquid Glass.",
+     "ماك: القوائم اللي تنفتح بالتأشير صارت تتقفل لما يطلع الماوس، والتلميحات ما تعلق. والزجاج صار أخف."),
 )
 
 
@@ -10647,6 +11050,13 @@ class AppCloudMixin:
 
     # ---- start sequence: boot animation -> sign-in (once) -> hello -> What's New ----
     def _start_sequence(self, after_gate):
+        new_user = not self.cfg.get("whatsnew_seen") and not self.cfg.get("tour_done") and not self.cfg.get("recent_files")
+        if new_user:
+            self.cfg["whatsnew_seen"] = APP_BUILD                  # a first start shows the tour, not the news
+        self.root.after(9000, self._send_crash_reports)
+        if new_user and not os.environ.get("LEGEND_SHOTS"):
+            self.root.after(3400, self.start_tour)
+
         def gate():
             if Cloud.enabled() and not self.cloud.signed_in() and self.cfg.get("account_choice") != "guest":
                 self._login_overlay(lambda: (after_gate(), self.root.after(2600, self._whats_new), self.root.after(6000, self._check_announcement)))
@@ -10680,7 +11090,7 @@ class AppCloudMixin:
                 pass
         tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
                  anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Enhanced Update", "التحديث المحسن")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
+        tk.Label(card, text=visual(_A("The Big Update - part 1", "التحديث الكبير - الجزء 1")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
                  anchor=anchor).pack(fill="x", pady=(2, 2))
         tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
                  anchor=anchor).pack(fill="x", pady=(0, 14))
@@ -10960,6 +11370,244 @@ class AppCloudMixin:
             self.root.after(30000, self._cloud_invites)
         self.cloud.call(work, ok, lambda m: self.root.after(60000, self._cloud_invites))
 
+    # ---- restart ----
+    def restart_app(self):
+        self._restart_after = True
+        self.on_quit()
+        self._restart_after = False                       # still here: the user cancelled closing
+
+    def _spawn_again(self):
+        try:
+            me = os.path.abspath(globals().get("__file__") or sys.argv[0])
+            kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
+            subprocess.Popen([sys.executable, me] + sys.argv[1:], cwd=os.getcwd(), close_fds=True, **kw)
+        except Exception:
+            log_crash("restart")
+
+    # ---- crash reports (only the error text: no code, no files; your user folder is removed from paths) ----
+    def _send_crash_reports(self):
+        if not Cloud.enabled() or not self.cfg.get("crash_reports", True):
+            return
+        try:
+            size = os.path.getsize(CRASH_LOG)
+        except OSError:
+            return
+        sent = int(self.cfg.get("crash_sent", 0) or 0)
+        if size < sent:
+            sent = 0
+        if size == sent:
+            return
+        try:
+            with open(CRASH_LOG, "rb") as f:
+                f.seek(max(sent, size - 24000))
+                chunk = f.read().decode("utf-8", "replace")
+        except OSError:
+            return
+        self.cfg["crash_sent"] = size
+        save_config(self.cfg)
+        home = os.path.expanduser("~")
+        chunk = chunk.replace(home, "~").replace(home.replace("\\", "/"), "~")
+        parts = [p.strip() for p in re.split(r"\n(?=--- |\[\d{4}-\d\d-\d\d )", chunk) if p.strip()]
+        parts = [p for p in parts if "Error" in p or "Exception" in p or "Traceback" in p or "too long" in p][-3:]
+        if not parts:
+            return
+        import platform
+        osname = "%s %s" % (platform.system(), platform.release())
+        uid = self.cloud.uid if self.cloud.signed_in() else None
+
+        def work():
+            for p in parts:
+                body = {"build": APP_BUILD, "os": osname[:60], "trace": p[-7900:]}
+                if uid:
+                    body["user_id"] = uid
+                    self.cloud._http("POST", "/rest/v1/crash_reports", body)
+                else:
+                    req = urllib.request.Request(SUPA_URL + "/rest/v1/crash_reports", data=json.dumps(body).encode("utf-8"), method="POST",
+                                                 headers={"apikey": SUPA_KEY, "Authorization": "Bearer " + SUPA_KEY,
+                                                          "Content-Type": "application/json", "User-Agent": UA})
+                    urllib.request.urlopen(req, timeout=15).close()
+            return len(parts)
+        self.cloud.call(work, None, lambda m: None)
+
+    # ---- file history ----
+    def open_history(self):
+        ed = self.cur
+        if not ed or not ed.path:
+            self.toast(_A("Save the file first - history starts from its first save.", "احفظ الملف أول - السجل يبدأ من أول حفظ."), "info")
+            return
+        vers = history_list(ed.path)
+        if not vers:
+            self.toast(_A("No saved versions yet. Every save adds one.", "ما فيه نسخ للحين. كل حفظ يضيف نسخة."), "info")
+            return
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("File history", "سجل النسخ") + " - " + ed.title())
+        w.configure(bg=th["bg"])
+        w.geometry("980x620")
+        left = tk.Frame(w, bg=th.get("panel", th["bg"]), width=260)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        lb = tk.Listbox(left, bg=th.get("panel", th["bg"]), fg=th["fg"], selectbackground=mix(th.get("panel", th["bg"]), th["accent"], .35),
+                        relief="flat", highlightthickness=0, font=(fam, fs(11)), activestyle="none")
+        lb.pack(fill="both", expand=True, padx=8, pady=8)
+        right = tk.Frame(w, bg=th["bg"])
+        right.pack(side="left", fill="both", expand=True)
+        bar = tk.Frame(right, bg=th["bg"])
+        bar.pack(fill="x", padx=10, pady=8)
+        info = tk.Label(bar, font=(fam, fs(10)), bg=th["bg"], fg=th.get("muted", th["fg"]))
+        info.pack(side="left")
+        txt = tk.Text(right, font=self.font, bg=th.get("panel", th["bg"]), fg=th["fg"], relief="flat", wrap="none", padx=12, pady=10)
+        txt.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        txt.tag_configure("add", background=mix(th.get("panel", th["bg"]), th["green"], .22))
+        txt.tag_configure("del", background=mix(th.get("panel", th["bg"]), th["red"], .22), overstrike=True)
+        for p in vers:
+            b = os.path.basename(p)
+            stamp = "%s-%s-%s  %s:%s:%s" % (b[0:4], b[4:6], b[6:8], b[9:11], b[11:13], b[13:15])
+            lb.insert("end", "  " + stamp)
+        st = {"i": 0}
+
+        def show(i):
+            import difflib
+            st["i"] = i
+            try:
+                with open(vers[i], encoding="utf-8") as f:
+                    old = f.read()
+            except OSError:
+                return
+            cur = ed.get_text()
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            adds = dels = 0
+            for line in difflib.ndiff(cur.splitlines(), old.splitlines()):
+                tag = {"+ ": "add", "- ": "del"}.get(line[:2])
+                if line[:2] == "? ":
+                    continue
+                adds += tag == "add"
+                dels += tag == "del"
+                txt.insert("end", line[2:] + "\n", tag or ())
+            txt.configure(state="disabled")
+            info.configure(text=visual(_A("Green = only in that version, red = only in your file now  (+%d / -%d)",
+                                          "الأخضر = موجود في تلك النسخة بس، الأحمر = في ملفك الحين بس  (+%d / -%d)") % (adds, dels)))
+
+        def restore():
+            try:
+                with open(vers[st["i"]], encoding="utf-8") as f:
+                    old = f.read()
+            except OSError:
+                return
+            t = ed.text
+            t.edit_separator()
+            t.delete("1.0", "end")
+            t.insert("1.0", old)
+            t.edit_separator()
+            ed.dirty = True
+            ed.highlight()
+            self.tabbar.refresh()
+            w.destroy()
+            self.toast(_A("Restored - press Ctrl+Z to undo, or save to keep it", "رجعت النسخة - Ctrl+Z يتراجع، أو احفظ عشان تثبت"), "success", 4000)
+        Btn(bar, _A("Restore this version", "رجّع هذي النسخة"), restore, kind="primary", role="bg", height=30, padx=14).pack(side="right")
+        lb.bind("<<ListboxSelect>>", lambda e: lb.curselection() and show(lb.curselection()[0]))
+        lb.selection_set(0)
+        show(0)
+
+    # ---- live preview ----
+    def live_preview(self):
+        ed = self.cur
+        if not ed:
+            return
+        name = (ed.path or ed.title() or "").lower()
+        if not name.endswith((".html", ".htm", ".md", ".markdown")):
+            self.toast(_A("Live preview works for .html and .md files", "المعاينة المباشرة لملفات ‎.html و ‎.md"), "info", 3500)
+            return
+        if getattr(self, "_preview", None) is None:
+            self._preview = LivePreview(self)
+        self._preview.show(ed)
+        self.toast(_A("Preview opened in your browser - it updates as you type", "انفتحت المعاينة في المتصفح - تتحدث وأنت تكتب"), "success", 3500)
+
+    # ---- first-run tour ----
+    def start_tour(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        steps = [
+            (lambda: self.menu_chips.get("File"), "Your menus", "القوائم",
+             "File has New, Open, Save, your Account & friends, code rooms and file history.",
+             "قائمة File فيها: جديد، فتح، حفظ، الحساب والأصدقاء، غرف الكود، وسجل النسخ."),
+            (lambda: self.run_btn, "Run your code", "شغّل كودك", "Runs the open file (F5). Output and errors show in the terminal below.",
+             "يشغّل الملف المفتوح (F5). النتيجة والأخطاء تطلع في الترمنال تحت."),
+            (lambda: self.act, "Side bar", "الشريط الجانبي", "Files, search, run settings and the assistant. Click again to close.",
+             "الملفات، والبحث، وإعدادات التشغيل، والمساعد. اضغط مرة ثانية يتقفل."),
+            (lambda: self.ai_btn, "Ask AI", "اسأل الذكاء الاصطناعي", "Explains, fixes and writes code with you - free, no key needed.",
+             "يشرح ويصلح ويكتب معك الكود - مجاني وبدون مفتاح."),
+            (lambda: self.engine_btn, "Game engine", "محرك الألعاب", "Make 2D games with a big library of ready sprites.",
+             "سوّ ألعاب 2D مع مكتبة كبيرة من الأشكال الجاهزة."),
+            (lambda: self.gear_btn, "Settings", "الإعدادات", "Themes, Liquid Glass, language, fonts and updates. Tools > Legend Academy teaches you to code.",
+             "الثيمات، والزجاج، واللغة، والخطوط، والتحديثات. ومن Tools ← Legend Academy تتعلم البرمجة."),
+        ]
+        shade = mix(th["bg"], "#000000", .55)
+        parts = [tk.Frame(self.root, bg=shade) for _ in range(4)]
+        ring = tk.Frame(self.root, bg=th["accent"])
+        card = tk.Frame(self.root, bg=th.get("pop", th["bg"]), highlightthickness=1, highlightbackground=th["accent"], padx=18, pady=14)
+        st = {"i": 0}
+
+        def end():
+            for p in parts + [ring, card]:
+                try:
+                    p.destroy()
+                except tk.TclError:
+                    pass
+            self.cfg["tour_done"] = True
+            save_config(self.cfg)
+
+        def show():
+            i = st["i"]
+            if i >= len(steps):
+                end()
+                return
+            getw, t_en, t_ar, b_en, b_ar = steps[i]
+            try:
+                wdg = getw()
+                self.root.update_idletasks()
+                x0, y0 = wdg.winfo_rootx() - self.root.winfo_rootx() - 6, wdg.winfo_rooty() - self.root.winfo_rooty() - 6
+                x1, y1 = x0 + wdg.winfo_width() + 12, y0 + wdg.winfo_height() + 12
+            except (tk.TclError, AttributeError):
+                st["i"] += 1
+                show()
+                return
+            W, H = self.root.winfo_width(), self.root.winfo_height()
+            parts[0].place(x=0, y=0, width=W, height=max(0, y0))
+            parts[1].place(x=0, y=y1, width=W, height=max(0, H - y1))
+            parts[2].place(x=0, y=y0, width=max(0, x0), height=y1 - y0)
+            parts[3].place(x=x1, y=y0, width=max(0, W - x1), height=y1 - y0)
+            for p in parts:
+                p.lift()
+            for c in card.winfo_children():
+                c.destroy()
+            tk.Label(card, text="%d / %d" % (i + 1, len(steps)), font=(fam, fs(9)), bg=card["bg"], fg=th.get("muted", th["fg"])).pack(anchor="e" if ar else "w")
+            tk.Label(card, text=visual(_A(t_en, t_ar)), font=(fam, fs(15), "bold"), bg=card["bg"], fg=th["fg"]).pack(anchor="e" if ar else "w")
+            tk.Label(card, text=visual(_A(b_en, b_ar)), font=(fam, fs(11)), bg=card["bg"], fg=th["fg"], wraplength=330,
+                     justify="right" if ar else "left").pack(anchor="e" if ar else "w", pady=(4, 10))
+            row = tk.Frame(card, bg=card["bg"])
+            row.pack(fill="x")
+            Btn(row, _A("Next", "التالي") if i < len(steps) - 1 else _A("Done", "تم"), nxt, kind="primary", role="pop", height=30, padx=16).pack(side="left" if ar else "right")
+            Btn(row, _A("Skip tour", "تخطّي"), end, kind="ghost", role="pop", height=30, padx=10).pack(side="right" if ar else "left")
+            card.update_idletasks()
+            cw, ch = card.winfo_reqwidth(), card.winfo_reqheight()
+            cx = min(max(10, x0), W - cw - 10)
+            cy = y1 + 12 if y1 + 12 + ch < H else max(10, y0 - ch - 12)
+            if x1 < 120 and y1 - y0 > 200:                          # tall side bar: put the card beside it
+                cx, cy = x1 + 14, max(10, min(y0 + 40, H - ch - 10))
+            card.place(x=cx, y=cy)
+            card.lift()
+
+        def nxt():
+            st["i"] += 1
+            show()
+        show()
+
+
     # ---- admin (only the account listed in the server's admins table; every action is checked by the server) ----
     ADMIN_HASH = "c072145b16e5b564c5d76a33616caaa2186a1a0ef9d7831e0a9991b0e685742b"
 
@@ -11147,7 +11795,41 @@ class AppCloudMixin:
             lst.pack(fill="both", expand=True, pady=(12, 0))
             load()
 
-        pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users),
+        def crashes():
+            def ok(rows):
+                f = scroller()
+                if not rows:
+                    note(_A("No crash reports. Nice.", "ما فيه تقارير أعطال."))
+                    return
+                groups = {}
+                for r in rows:
+                    tr_ = (r.get("trace") or "").strip().splitlines()
+                    key = tr_[-1][:140] if tr_ else "?"
+                    groups.setdefault(key, []).append(r)
+                tk.Label(f, text=visual(_A("%d reports, %d different errors", "%d تقرير، %d خطأ مختلف") % (len(rows), len(groups))),
+                         font=(fam, fs(10)), bg=bg, fg=th.get("muted", th["fg"])).pack(anchor="e" if ar else "w")
+                for key, rs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+                    builds = sorted({x.get("build") for x in rs if x.get("build")})
+                    r = self._acct_row(f, key, "×%d  ·  build %s  ·  %s" % (len(rs), ",".join(map(str, builds[-4:])), (rs[0].get("os") or "")))
+
+                    def view(rs=rs):
+                        v = tk.Toplevel(w)
+                        bring_front(v, w)
+                        v.title(_A("Crash report", "تقرير عطل"))
+                        v.geometry("860x520")
+                        t = tk.Text(v, font=self.font, bg=th.get("panel", bg), fg=th["fg"], relief="flat", wrap="none", padx=12, pady=10)
+                        t.pack(fill="both", expand=True)
+                        t.insert("1.0", rs[0].get("trace") or "")
+
+                    def drop(rs=rs):
+                        ids = ",".join(str(x["id"]) for x in rs)
+                        C.call(lambda: C._http("DELETE", "/rest/v1/crash_reports?id=in.(%s)" % ids), lambda x: crashes(), lambda m: self.toast(m, "error"))
+                    self._acct_btn(r, _A("View", "عرض"), view, "primary")
+                    self._acct_btn(r, _A("Fixed - delete", "انصلح - احذف"), drop)
+            note(_A("Loading…", "يحمّل…"))
+            C.call(lambda: C._http("GET", "/rest/v1/crash_reports?select=id,build,os,trace,created_at&order=id.desc&limit=300") or [], ok, fail)
+
+        pages = (("overview", _A("Overview", "نظرة عامة"), overview), ("users", _A("Users", "المستخدمين"), users), ("crashes", _A("Crashes", "الأعطال"), crashes),
                  ("rooms", _A("All rooms", "كل الغرف"), rooms), ("announce", _A("Announcement", "إعلان"), announce))
 
         def show(k):
@@ -12249,7 +12931,10 @@ class App(AppCloudMixin):
         """A menu opened by hovering closes by itself once the pointer has left the menu bar and the menu for a moment.
         Once you click inside it, it behaves like a normal menu."""
         p = self.popup
+        dbg = os.environ.get("LEGEND_DEBUG_MENU")
         if not p or p is not getattr(self, "_hover_menu", None) or self.menu_name not in self.menu_chips:
+            if dbg:
+                print("watch stop:", bool(p), p is getattr(self, "_hover_menu", None), self.menu_name, flush=True)
             return
         try:
             x, y = self.root.winfo_pointerxy()
@@ -12257,7 +12942,11 @@ class App(AppCloudMixin):
             def over(w):
                 return w.winfo_rootx() - 4 <= x < w.winfo_rootx() + w.winfo_width() + 4 and w.winfo_rooty() - 6 <= y < w.winfo_rooty() + w.winfo_height() + 6
             inside = over(p.w) or any(over(c) for c in self.menu_chips.values())
-        except (tk.TclError, AttributeError):
+            if dbg:
+                print("watch", x, y, "menu", p.w.winfo_rootx(), p.w.winfo_rooty(), p.w.winfo_width(), p.w.winfo_height(), "inside", inside, flush=True)
+        except (tk.TclError, AttributeError) as ex:
+            if dbg:
+                print("watch error", repr(ex), flush=True)
             return
         if not inside:                            # left the bar and the menu: close right away
             self.close_popup()
@@ -12271,8 +12960,6 @@ class App(AppCloudMixin):
             self.close_popup()
             return
         self._menu_opened_at = time.perf_counter()
-        if name in getattr(self, "menu_chips", {}):
-            self.root.after(0, self._arm_menu_watch)
         items = self.menu_items(name)
 
         def unpin(chip=chip):
@@ -12285,6 +12972,10 @@ class App(AppCloudMixin):
         chip.retheme()
         PopupMenu(self, items, chip.winfo_rootx(), chip.winfo_rooty() + chip.winfo_height() + 4, on_close=unpin)
         self.menu_name = name
+        if name in getattr(self, "menu_chips", {}):
+            # armed only now: on macOS the menu window is drawn with update(), which would run an earlier
+            # after(0) before the menu existed - the watch then never started and hover menus never closed
+            self.root.after(30, self._arm_menu_watch)
 
     def _ed(self, fn):
         if self.cur and not self.home_visible:
@@ -12389,6 +13080,7 @@ class App(AppCloudMixin):
                     ("Save", "Ctrl+S", self.save), ("Save As…", "Ctrl+Shift+S", self.save_as), ("Save All", "", self.save_all), None,
                     ("Account & friends", "", lambda: self.open_account("friends")), ("Code rooms", "", lambda: self.open_account("rooms")),
                     *([("Admin panel", "", self.open_admin)] if self.cloud.s.get("admin") and self.cloud.signed_in() else []),
+                    ("File history…", "", self.open_history), ("Restart Legend Code", "", self.restart_app),
                     None,
                     ("Close Tab", "Ctrl+W", self.close_current), ("Exit", "", self.on_quit)]
         if name == "Edit":
@@ -12431,7 +13123,8 @@ class App(AppCloudMixin):
                     ("AI settings…", "", lambda: self.open_settings("AI"))]
         if name == "Tools":
             X = self._xform
-            return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
+            return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
+                    ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), ("Take the tour again", "", self.start_tour), None, ("Sort lines", "", lambda: X(lambda t: "\n".join(sorted(t.split("\n"))))),
                     ("Remove duplicate lines", "", lambda: X(lambda t: "\n".join(dict.fromkeys(t.split("\n"))))),
                     ("Trim trailing spaces", "", lambda: X(lambda t: "\n".join(l.rstrip() for l in t.split("\n")))),
                     ("Tabs to spaces", "", lambda: X(lambda t: t.expandtabs(int(self.cfg.get("tab_size", 4))))), None,
@@ -12668,7 +13361,7 @@ class App(AppCloudMixin):
                  ("E", lambda: self.activity("explorer", True)), ("F", lambda: self.activity("search", True)),
                  ("O", self.open_folder), ("S", self.save_as), ("P", self.palette), ("T", self._theme_menu_center),
                  ("equal", lambda: self.zoom(1)), ("plus", lambda: self.zoom(1)), ("minus", lambda: self.zoom(-1)),
-                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
+                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("V", self.live_preview), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
         self._app_ctrl = {k: fn for k, fn in table}
         for mod in mods:
             for key, fn in table:
@@ -13099,6 +13792,10 @@ class App(AppCloudMixin):
         ed.dirty = False
         self.tabbar.refresh()
         self.update_title()
+        try:
+            history_add(path, ed.get_text())
+        except Exception:
+            pass
         try:
             self.cloud_push_soon(2000)                   # signed in: your saved work goes to your account
         except Exception:
@@ -13552,9 +14249,15 @@ class App(AppCloudMixin):
     def update_problems_syntax(self, ed):
         if ed not in self.editors:
             return
+        lst = []
         if ed.syn_line:
-            self.diags_syntax[ed] = dict(kind="error", path=ed.path or ed.title(), line=ed.syn_line, col=1, ed=ed,
-                                         msg=re.sub(r"\s*\(line \d+\)$", "", ed.syn_msg))
+            lst.append(dict(kind="error", path=ed.path or ed.title(), line=ed.syn_line, col=1, ed=ed,
+                            msg=re.sub(r"\s*\(line \d+\)$", "", ed.syn_msg)))
+        for ln, c0, c1, kind, msg in getattr(ed, "lint", []):
+            if kind != "hint":
+                lst.append(dict(kind="error" if kind == "error" else "warning", path=ed.path or ed.title(), line=ln, col=c0 + 1, ed=ed, msg=msg))
+        if lst:
+            self.diags_syntax[ed] = lst
         else:
             self.diags_syntax.pop(ed, None)
         self._sched_problems()
@@ -13565,7 +14268,7 @@ class App(AppCloudMixin):
 
     def refresh_problems(self):
         self._prob_job = None
-        diags = list(self.diags_run) + list(self.diags_syntax.values())
+        diags = list(self.diags_run) + [d for v in self.diags_syntax.values() for d in (v if isinstance(v, list) else [v])]
         errs = sum(1 for d in diags if d["kind"] == "error")
         warns = len(diags) - errs
         if self._built("bottom"):
@@ -13953,12 +14656,22 @@ class App(AppCloudMixin):
         def work():
             import hashlib
             try:
-                with urllib.request.urlopen(urllib.request.Request(UPDATE_BASE + "version.json", headers={"User-Agent": UA}), timeout=15) as r:
-                    info = json.loads(r.read().decode("utf-8"))
+                best, base = None, UPDATE_BASE
+                for b in ([BETA_BASE] if self.cfg.get("beta") else []) + [UPDATE_BASE]:
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(b + "version.json", headers={"User-Agent": UA}), timeout=15) as r:
+                            inf = json.loads(r.read().decode("utf-8"))
+                    except Exception:
+                        continue
+                    if best is None or int(inf.get("build", 0)) > int(best.get("build", 0)):
+                        best, base = inf, b
+                if best is None:
+                    return
+                info = best
                 build = int(info.get("build", 0))
                 if build <= APP_BUILD:
                     return
-                with urllib.request.urlopen(urllib.request.Request(UPDATE_BASE + "legend_code_main.py", headers={"User-Agent": UA}), timeout=60) as r:
+                with urllib.request.urlopen(urllib.request.Request(base + "legend_code_main.py", headers={"User-Agent": UA}), timeout=60) as r:
                     data = r.read()
                 if hashlib.sha256(data).hexdigest() != info.get("sha256"):
                     raise RuntimeError("update hash mismatch")
@@ -13980,7 +14693,8 @@ class App(AppCloudMixin):
     def _maint_tick(self):
         if getattr(self, "_update_ready", None) and not getattr(self, "_update_told", False):
             self._update_told = True
-            self.toast(tr("Legend Code was updated. Restart it to use the new version."), "info", 9000)
+            self.toast(tr("Legend Code was updated. Restart it to use the new version."), "info", 15000,
+                       action=(_A("Restart now", "أعد التشغيل"), self.restart_app))
         self._autosave_step()
         self.save_session()
         try:                                                  # settings are written whenever they changed
@@ -14134,6 +14848,8 @@ class App(AppCloudMixin):
             save_chat(self.ai_panel.msgs)
         self.ai_cancel()
         self.runner.stop(wait=True)
+        if getattr(self, "_restart_after", False):
+            self._spawn_again()
         self.root.destroy()
 
     def run(self):
@@ -14801,6 +15517,9 @@ class SettingsWindow:
         self.entry("Your name", "user_name", "Used in the welcome message and by the assistant.", width=24)
         self.switch("Short welcome message", "greeting", "One quiet line when the app opens. Never blocks or slows the start.", default=True)
         self.switch("Automatic updates", "auto_update", "Downloads new versions quietly; they apply the next time you open the app.", default=True)
+        self.switch("Beta updates", "beta", "Get new versions early, before everyone else. They may have bugs - tell us about them.")
+        self.switch("Send crash reports", "crash_reports", "If the app hits an error, send only the error text (no code or files) so it gets fixed.", default=True)
+        self.switch("Live error checking", "live_errors", "Underline mistakes while you type: red for errors, yellow for likely mistakes.", default=True)
         self.section("Saving")
         self.switch("Autosave", "autosave", "Saves files that already have a name.")
         self.select("Autosave every", "autosave_secs", [("15 seconds", 15), ("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120)], width=14)

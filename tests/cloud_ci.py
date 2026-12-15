@@ -53,4 +53,10 @@ try:
 except g["CloudError"] as e:
     print("non-admin announcement blocked")
 print("announcements readable:", isinstance(A._http("GET", "/rest/v1/announcements?select=id&limit=1"), list))
+import json as _j, urllib.request as _u
+req = _u.Request(g["SUPA_URL"] + "/rest/v1/crash_reports", data=_j.dumps({"build": 0, "os": "ci", "trace": "Traceback: CI test %s" % tag}).encode(),
+                 method="POST", headers={"apikey": g["SUPA_KEY"], "Authorization": "Bearer " + g["SUPA_KEY"], "Content-Type": "application/json"})
+_u.urlopen(req, timeout=15).close(); print("anonymous crash report accepted")
+assert A._http("GET", "/rest/v1/crash_reports?select=id&limit=5") == [], "non-admin can read crash reports"
+print("non-admin cannot read crash reports")
 print("CLOUD CI PASSED")
