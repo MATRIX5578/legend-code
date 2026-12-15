@@ -1,0 +1,24 @@
+name: Publish beta
+on:
+  push:
+    branches: [main]
+    paths: ["release-beta/version.json"]
+permissions:
+  contents: write
+jobs:
+  beta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the "beta" pre-release (users with Beta updates on get it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD=$(python3 -c "import json;print(json.load(open('release-beta/version.json'))['build'])")
+          NOTES="$(cat release-beta/NOTES.md 2>/dev/null || echo "Beta build $BUILD")"
+          if gh release view beta >/dev/null 2>&1; then
+            gh release edit beta --title "Legend Code beta (build $BUILD)" --notes "$NOTES" --prerelease
+          else
+            gh release create beta --target main --title "Legend Code beta (build $BUILD)" --notes "$NOTES" --prerelease --latest=false
+          fi
+          gh release upload beta release-beta/legend_code_main.py release-beta/version.json --clobber
