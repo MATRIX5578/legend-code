@@ -40,6 +40,7 @@ import traceback
 import subprocess
 import webbrowser
 import random
+import http.client
 import urllib.error
 import urllib.request
 import urllib.parse
@@ -11372,6 +11373,23 @@ class Cloud:
         if prefer:
             h["Prefer"] = prefer
         data = json.dumps(body).encode("utf-8") if body is not None else None
+        try:
+            got = _pooled_request(method, SUPA_URL.rstrip("/") + path, data, h)
+        except (OSError, http.client.HTTPException) as e:
+            raise CloudError(_A("No connection to the server", "ما فيه اتصال بالسيرفر") + " (%s)" % str(e)[:60])
+        if got is not None:
+            code, raw = got
+            if code < 400:
+                return json.loads(raw) if raw else None
+            msg = raw.decode("utf-8", "replace")
+            try:
+                j = json.loads(msg)
+                msg = j.get("msg") or j.get("message") or j.get("error_description") or j.get("error") or msg
+            except ValueError:
+                pass
+            if code == 401 and token:
+                self.s.pop("access_token", None)
+            raise CloudError(str(msg)[:200])
         req = urllib.request.Request(SUPA_URL.rstrip("/") + path, data=data, headers=h, method=method)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -11697,6 +11715,54 @@ def _iso_ts(s):
         return 0
 
 
+_CONN_POOL = []
+_CONN_LOCK = threading.Lock()
+
+
+def _pooled_request(method, url, data, headers, timeout=20):
+    """HTTP keep-alive: reuse one open connection instead of a fresh TLS handshake per request (3-4x faster from far away).
+    Returns None when a proxy is configured, so the caller falls back to urllib."""
+    u = urllib.parse.urlsplit(url)
+    try:
+        if urllib.request.getproxies().get(u.scheme) and not urllib.request.proxy_bypass(u.hostname or ""):
+            return None
+    except Exception:
+        return None
+    key = (u.scheme, u.netloc)
+    conn = None
+    with _CONN_LOCK:
+        for i, (k, c) in enumerate(_CONN_POOL):
+            if k == key:
+                conn = _CONN_POOL.pop(i)[1]
+                break
+    reused = conn is not None
+    target = u.path + ("?" + u.query if u.query else "")
+    hd = dict(headers, Connection="keep-alive")
+    for attempt in (0, 1):
+        if conn is None:
+            cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+            conn = cls(u.netloc, timeout=timeout)
+        try:
+            conn.request(method, target, body=data, headers=hd)
+            r = conn.getresponse()
+            raw = r.read()
+        except (OSError, http.client.HTTPException):
+            conn.close()
+            conn = None
+            if attempt == 0 and reused:                  # the server dropped an idle connection - try a fresh one
+                continue
+            raise
+        if r.will_close:
+            conn.close()
+        else:
+            with _CONN_LOCK:
+                if len(_CONN_POOL) < 8:
+                    _CONN_POOL.append((key, conn))
+                else:
+                    conn.close()
+        return r.status, raw
+
+
 class RoomSession:
     """Keeps one editor tab in step with a shared room file: pushes your edits, merges everyone else's."""
 
@@ -11711,21 +11777,22 @@ class RoomSession:
         self.names, self.peers = {}, []
         ed.room = self
         ed.text.bind("<<Scroll>>", lambda e: self.paint_peers(), add="+")
-        ed.after(900, self.poll)
+        ed.after(300, self.poll)
+        ed.after(500, self.presence)
 
     def local_changed(self):
         if self.applying or not self.alive:
             return
         if self._job:
             self.ed.after_cancel(self._job)
-        self._job = self.ed.after(450, self.push)
+        self._job = self.ed.after(150, self.push)
 
     def push(self):
         self._job = None
         if not self._ok():
             return
         if self.busy:
-            self._job = self.ed.after(300, self.push)
+            self._job = self.ed.after(120, self.push)
             return
         mine = self.ed.get_text()
         if mine == self.base:
@@ -11758,29 +11825,60 @@ class RoomSession:
         cloud.call(work, ok, err)
 
     def paint_peers(self):
-        """Friends' cursors: a coloured block where each one is typing, with their name above it."""
+        """Friends' cursors: a thin caret in their colour. Their name shows for a moment when they move, then hides so it never covers code."""
         t = self.ed.text
-        for lb in getattr(self, "_peer_labels", []):
-            try:
-                lb.destroy()
-            except tk.TclError:
-                pass
-        self._peer_labels = []
-        for i in range(len(PEER_COLORS)):
-            t.tag_remove("peer%d" % i, "1.0", "end")
+        marks = getattr(self, "_peer_w", None)
+        if marks is None:
+            marks = self._peer_w = {}
+        seen = getattr(self, "_peer_seen", None)
+        if seen is None:
+            seen = self._peer_seen = {}
+        now = time.time()
+        live = set()
         for i, p in enumerate(getattr(self, "peers", [])[:len(PEER_COLORS)]):
+            uid = p["user_id"]
+            live.add(uid)
             col = PEER_COLORS[i]
-            idx = "1.0 + %d chars" % max(0, int(p.get("pos") or 0))
+            pos = max(0, int(p.get("pos") or 0))
+            if seen.get(uid, (None,))[0] != pos:
+                seen[uid] = (pos, now)
+            if uid not in marks:
+                bar = tk.Frame(t, bg=col, width=2, height=16, cursor="xterm")
+                lb = tk.Label(t, text="@" + self.names.get(uid, "?"), bg=col, fg="#000000", font=("TkDefaultFont", fs(7), "bold"), padx=2, pady=0)
+                for wdg in (bar, lb):
+                    wdg.bind("<Button-1>", lambda e, w=wdg: (t.focus_set(), t.mark_set("insert", "@%d,%d" % (w.winfo_x() + e.x, w.winfo_y() + e.y))))
+                marks[uid] = (bar, lb)
+            bar, lb = marks[uid]
+            lb.configure(text="@" + self.names.get(uid, "?"))
             try:
-                bb = t.bbox(idx)
+                bb = t.bbox("1.0 + %d chars" % pos)
             except tk.TclError:
                 bb = None
-            if bb:                                       # a thin caret in their colour + their name just above it
-                bar = tk.Frame(t, bg=col, width=2, height=max(10, bb[3]))
-                bar.place(x=bb[0], y=bb[1])
-                lb = tk.Label(t, text="@" + self.names.get(p["user_id"], "?"), bg=col, fg="#000000", font=("TkDefaultFont", fs(8), "bold"), padx=3)
-                lb.place(x=bb[0], y=max(0, bb[1] - 15))
-                self._peer_labels += [bar, lb]
+            if not bb:
+                bar.place_forget()
+                lb.place_forget()
+                continue
+            bar.configure(height=max(10, bb[3]))
+            bar.place(x=bb[0], y=bb[1])
+            if now - seen[uid][1] < 2.5:                 # just moved: show who it is, above the line (or below it on the top line)
+                h = lb.winfo_reqheight()
+                y = bb[1] - h if bb[1] >= h else bb[1] + bb[3]
+                lb.place(x=bb[0] + 3, y=y)
+            else:
+                lb.place_forget()
+        for uid in list(marks):
+            if uid not in live:
+                for wdg in marks.pop(uid):
+                    try:
+                        wdg.destroy()
+                    except tk.TclError:
+                        pass
+        if any(now - v[1] < 2.6 for k, v in seen.items() if k in live) and not getattr(self, "_peer_fade", None):
+            def fade():
+                self._peer_fade = None
+                if self._ok():
+                    self.paint_peers()
+            self._peer_fade = self.ed.after(800, fade)
         names = ", ".join("@" + self.names.get(p["user_id"], "?") for p in getattr(self, "peers", []))
         if names != getattr(self, "_peer_names", None):
             self._peer_names = names
@@ -11797,48 +11895,64 @@ class RoomSession:
             self.local_changed()
 
     def poll(self):
+        """Check the room file often but cheaply: ask only for its revision, fetch the text only when it changed."""
         if not self._ok():
             return
         if self.busy:
-            self.ed.after(900, self.poll)
+            self.ed.after(250, self.poll)
             return
-        cloud, rid, path = self.app.cloud, self.rid, self.path
-        self._tick = getattr(self, "_tick", 0) + 1
-        presence = self._tick % 2 == 0
+        cloud, rid, path, have = self.app.cloud, self.rid, self.path, self.rev
+        q = "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&select=" % (rid, urllib.parse.quote(path))
+
+        def work():
+            rows = cloud._http("GET", q + "rev") or []
+            if rows and rows[0]["rev"] > have:
+                rows = cloud._http("GET", q + "content,rev") or []
+                return rows[0] if rows else None
+            return None
+
+        def ok(r):
+            if r and r["rev"] > self.rev and not self.busy:
+                self._merge_in(r["content"], r["rev"])
+            if self._ok():
+                self.ed.after(350, self.poll)
+
+        def err(msg):
+            if self._ok():
+                self.ed.after(2500, self.poll)
+        cloud.call(work, ok, err)
+
+    def presence(self):
+        """Tell the room where your cursor is and see where everyone else's is (its own loop so it never slows the text)."""
+        if not self._ok():
+            return
+        cloud, rid = self.app.cloud, self.rid
         try:
             pos = int(self.ed.text.count("1.0", "insert", "chars")[0] or 0)
         except (tk.TclError, TypeError):
             pos = 0
 
         def work():
-            rows = cloud._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=eq.%s&select=content,rev,updated_by" % (rid, urllib.parse.quote(path))) or []
-            peers = None
-            if presence:
-                try:
-                    cloud._http("POST", "/rest/v1/room_presence", {"room_id": rid, "user_id": cloud.uid, "pos": pos, "updated_at": _iso_now()},
-                                prefer="resolution=merge-duplicates")
-                    peers = cloud._http("GET", "/rest/v1/room_presence?room_id=eq.%s&select=user_id,pos,updated_at" % rid) or []
-                    need = [p["user_id"] for p in peers if p["user_id"] not in self.names]
-                    if need:
-                        for p in cloud._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(set(need))) or []:
-                            self.names[p["id"]] = p["username"]
-                except CloudError:
-                    peers = None
-            return (rows[0] if rows else None), peers
+            if pos != getattr(self, "_sent_pos", None) or time.time() - getattr(self, "_sent_at", 0) > 10:
+                cloud._http("POST", "/rest/v1/room_presence", {"room_id": rid, "user_id": cloud.uid, "pos": pos, "updated_at": _iso_now()},
+                            prefer="resolution=merge-duplicates")
+                self._sent_pos, self._sent_at = pos, time.time()
+            peers = cloud._http("GET", "/rest/v1/room_presence?room_id=eq.%s&select=user_id,pos,updated_at" % rid) or []
+            need = [p["user_id"] for p in peers if p["user_id"] not in self.names]
+            if need:
+                for p in cloud._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(set(need))) or []:
+                    self.names[p["id"]] = p["username"]
+            return peers
 
-        def ok(res):
-            r, peers = res
-            if r and r["rev"] > self.rev and not self.busy:
-                self._merge_in(r["content"], r["rev"])
-            if peers is not None:
-                self.peers = [p for p in peers if p["user_id"] != cloud.uid and time.time() - _iso_ts(p.get("updated_at")) < 25]
+        def ok(peers):
+            self.peers = [p for p in peers if p["user_id"] != cloud.uid and time.time() - _iso_ts(p.get("updated_at")) < 25]
             self.paint_peers()
             if self._ok():
-                self.ed.after(900, self.poll)
+                self.ed.after(700, self.presence)
 
         def err(msg):
             if self._ok():
-                self.ed.after(3000, self.poll)
+                self.ed.after(3000, self.presence)
         cloud.call(work, ok, err)
 
     def _ok(self):
@@ -13599,7 +13713,7 @@ class AppCloudMixin:
 
         def work():
             mem = C._http("GET", "/rest/v1/room_members?room_id=eq.%s&select=user_id" % r["id"]) or []
-            ids = [m["user_id"] for m in mem]
+            ids = [m["user_id"] for m in mem if m["user_id"] != C.uid]      # the teacher isn't one of the students
             names = {}
             if ids:
                 for p in C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(ids)) or []:
@@ -13624,6 +13738,8 @@ class AppCloudMixin:
                 lb.delete(0, "end")
                 for k in keys:
                     lb.insert("end", "  @%s" % rows[k][0])
+                if sel in keys:
+                    lb.selection_set(keys.index(sel))
             st["rows"], st["keys"] = rows, keys
             if sel in rows and rows[sel][1] is not None:
                 cur = prev.get("1.0", "end-1c")
@@ -13633,7 +13749,11 @@ class AppCloudMixin:
                     prev.insert("1.0", rows[sel][1])
                     prev.yview_moveto(top_)
                 info.configure(text=visual("@%s  ·  %s %s" % (rows[sel][0], _A("last change", "آخر تعديل"), rows[sel][2])))
-            w.after(2500, lambda: C.call(work, ok, lambda m: w.after(5000, lambda: C.call(work, ok, lambda m2: None))) if w.winfo_exists() else None)
+            again(1500)
+
+        def again(ms):
+            if w.winfo_exists():
+                w.after(ms, lambda: w.winfo_exists() and C.call(work, ok, lambda m: again(4000)))
 
         def pick(ev=None):
             i = lb.curselection()
@@ -13647,7 +13767,7 @@ class AppCloudMixin:
             else:
                 prev.insert("1.0", st["rows"][k][1])
         lb.bind("<<ListboxSelect>>", pick)
-        C.call(work, ok, lambda m: info.configure(text=m))
+        C.call(work, ok, lambda m: (info.configure(text=m), again(4000)))
 
     def _open_task(self, r):
         C = self.cloud
@@ -14010,8 +14130,8 @@ class AppCloudMixin:
         bring_front(w, self.root)
         w.title(_A("Account", "الحساب"))
         w.configure(bg=bg)
-        w.geometry("580x660")
-        w.minsize(480, 520)
+        w.geometry("640x680")
+        w.minsize(520, 520)
         w.bind("<Escape>", lambda e: w.destroy())
         outer = tk.Frame(w, bg=bg, padx=24, pady=20)
         outer.pack(fill="both", expand=True)
@@ -14247,6 +14367,26 @@ class AppCloudMixin:
                             lambda ms: self.toast(_A("Members: ", "الأعضاء: ") + (", ".join("@%s%s" % (n, "" if a else " (?)") for n, a in ms) or "-"),
                                                   "info", 6000), lambda m: self.toast(m, "error"))
 
+        def more(room):
+            """Everything else for a room in one small menu, so the row never gets squashed."""
+            items = []
+            if room.get("join_code") and room["owner"]:
+                items.append((_A("Copy the code ", "انسخ الكود ") + room["join_code"], "",
+                              lambda: (self.root.clipboard_clear(), self.root.clipboard_append(room["join_code"]),
+                                       self.toast(_A("Code copied", "نسخت الكود"), "success"))))
+            if room["owner"]:
+                items.append((_A("Unlock (let new people join)", "افتحها (يقدر يدخل ناس جدد)") if room.get("locked") else
+                              _A("Lock (no new people)", "اقفلها (ما يدخل أحد جديد)"), "",
+                              lambda: act(lambda: self.cloud._http("PATCH", "/rest/v1/rooms?id=eq.%s" % room["id"], {"locked": not room.get("locked")}))))
+            items.append((_A("Invite a friend", "ادعُ صديق"), "", lambda: invite(room)))
+            items.append((_A("Members", "الأعضاء"), "", lambda: members(room)))
+            items.append((_A("Delete the room", "احذف الغرفة") if room["owner"] else _A("Leave the room", "اطلع من الغرفة"), "",
+                          lambda: messagebox.askyesno(_A("Room", "الغرفة"), _A("Delete \"%s\" for everyone?", "تحذف \"%s\" عند الكل؟") % room["name"]
+                                                      if room["owner"] else _A("Leave \"%s\"?", "تطلع من \"%s\"؟") % room["name"], parent=self._acct)
+                          and act(lambda: self.cloud.leave_room(room["id"], room["owner"]))))
+            x, y = self.root.winfo_pointerxy()
+            PopupMenu(self, items, x, y)
+
         def render(rows):
             if not lst.winfo_exists():
                 return
@@ -14274,13 +14414,7 @@ class AppCloudMixin:
                                    lambda rm=room: self.open_teacher(rm) if rm["owner"] else self._enter_room(rm), "primary")
                 else:
                     self._acct_btn(r, _A("Open", "افتح"), lambda rm=room: self.open_room(rm), "primary")
-                if room["owner"]:
-                    self._acct_btn(r, _A("Unlock", "افتحها") if room.get("locked") else _A("Lock", "اقفلها"),
-                                   lambda rm=room: act(lambda: self.cloud._http("PATCH", "/rest/v1/rooms?id=eq.%s" % rm["id"], {"locked": not rm.get("locked")})))
-                self._acct_btn(r, _A("Invite", "ادعُ"), lambda rm=room: invite(rm))
-                self._acct_btn(r, _A("Members", "الأعضاء"), lambda rm=room: members(rm))
-                self._acct_btn(r, _A("Delete", "حذف") if room["owner"] else _A("Leave", "اطلع"),
-                               lambda rm=room: act(lambda: self.cloud.leave_room(rm["id"], rm["owner"])))
+                self._acct_btn(r, _A("More", "المزيد"), lambda rm=room: more(rm))
 
         def create(ev=None):
             name = e.get().strip()
