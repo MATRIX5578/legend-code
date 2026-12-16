@@ -51,7 +51,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 43                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 44                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -12013,6 +12013,8 @@ ENHANCED_NOTES = (
      "الذكاء الاصطناعي في المحرك: اكتب وش تبي ('ضف 5 عملات على شكل قوس') ويبنيه، أو يكتب سكربت للشي المحدد."),
     ("Fixes: classrooms and room codes are switched on; synced files no longer pop open after updates (only your saved files sync now).",
      "إصلاحات: الفصول وأكواد الغرف اشتغلت؛ والملفات المتزامنة ما عادت تنفتح بعد كل تحديث (تتزامن ملفاتك المحفوظة بس)."),
+    ("Rooms and classes are much faster now (edits show up in well under a second), friends' name tags fade so they never cover your code, and room options moved into a tidy 'More' menu.",
+     "الغرف والفصول صارت أسرع بكثير (التعديل يوصل بأقل من ثانية)، واسم صديقك يختفي بعد شوي عشان ما يغطي الكود، وخيارات الغرفة صارت في قائمة 'المزيد'."),
 )
 
 

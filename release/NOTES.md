@@ -1,9 +1,8 @@
-# Legend Code 3.0.43 — The Big Update, final part (التحديث الكبير - الجزء الأخير)
+# Legend Code 3.0.44 — faster rooms and classes
 
-- **Simple 3D:** new "3D maze" game type — walk your level in first person (walls, coins, exit).
-- **Animated sprites:** walking hero, spinning coin, bouncing slime, fire in the library; import your own sprite sheet.
-- **Export app:** turn a game or any Python program into a real .exe (Windows) / .app (Mac).
-- **AI in the engine:** describe what to add and it builds it, or writes a script for the selected thing.
-- **Fixes:** classrooms and join codes work; synced files no longer pop open after updates; Account → Clean up removes old synced junk.
+- **Much faster rooms/classes:** connections are kept open (no new handshake per request), edits are sent and checked several times a second, and cursors update on their own loop.
+- **Friends' cursors:** just a thin caret; the name tag appears for a moment when they move, above the line, then hides so it never covers code.
+- **Room list:** Open + a "More" menu (copy code, lock, invite, members, delete with confirmation) — no more squashed buttons.
+- **Teacher view:** refreshes faster, keeps the selected student, doesn't list the teacher as a student, keeps retrying after a network hiccup.
 
 Made by حسان / MATRIX — تم تجربته من ريان X
