@@ -51,7 +51,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 44                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 45                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -2646,10 +2646,10 @@ def explain_error(text, ar=False, limit=3):
 # Free online endpoints that speak the OpenAI chat protocol and need no key.
 # They can change or get rate-limited, so the URL/model are editable in Settings > AI.
 LLM7 = "https://api.llm7.io/v1/chat/completions"
-FREE_CANDS = [(LLM7, "default", {"Authorization": "Bearer unused"}),        # anonymous: small token allowance per minute
-              ("https://text.pollinations.ai/openai", "openai", {})]           # anonymous: 1 reply / 45 s per network
+# (Pollinations' keyless API broke in Dec 2026: bad model alias errors and 20 s hangs - so it's not tried any more.)
+FREE_CANDS = [(LLM7, "default", {"Authorization": "Bearer unused"})]        # anonymous: small shared allowance
 FREE_URLS = [c[0] for c in FREE_CANDS]
-FREE_MODELS = ["default", "openai"]
+FREE_MODELS = ["default"]
 CHAT_FREE = (LLM7, "default")
 # Services that give a FREE personal key (much faster and no shared limits). Settings > AI fills these in.
 KEY_PRESETS = [("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "https://aistudio.google.com/apikey",
@@ -12078,6 +12078,8 @@ ENHANCED_NOTES = (
      "الذكاء الاصطناعي في المحرك: اكتب وش تبي ('ضف 5 عملات على شكل قوس') ويبنيه، أو يكتب سكربت للشي المحدد."),
     ("Fixes: classrooms and room codes are switched on; synced files no longer pop open after updates (only your saved files sync now).",
      "إصلاحات: الفصول وأكواد الغرف اشتغلت؛ والملفات المتزامنة ما عادت تنفتح بعد كل تحديث (تتزامن ملفاتك المحفوظة بس)."),
+    ("AI: the keyless free services got very limited, so it now says right away when they're busy instead of hanging. For fast, unlimited answers add a free key (Gemini / Groq / OpenRouter buttons in Settings > AI) or a local model.",
+     "الذكاء الاصطناعي: الخدمات المجانية بدون مفتاح صارت محدودة مره، فصار يقولك على طول إذا هي مزحومة بدل ما يعلّق. للسرعة وبدون حد: حط مفتاح مجاني (أزرار Gemini / Groq / OpenRouter في الإعدادات > الذكاء الاصطناعي) أو نموذج محلي."),
     ("Rooms and classes are much faster now (edits show up in well under a second), friends' name tags fade so they never cover your code, and room options moved into a tidy 'More' menu.",
      "الغرف والفصول صارت أسرع بكثير (التعديل يوصل بأقل من ثانية)، واسم صديقك يختفي بعد شوي عشان ما يغطي الكود، وخيارات الغرفة صارت في قائمة 'المزيد'."),
 )
