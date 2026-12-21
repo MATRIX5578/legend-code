@@ -2646,12 +2646,23 @@ def explain_error(text, ar=False, limit=3):
 # Free online endpoints that speak the OpenAI chat protocol and need no key.
 # They can change or get rate-limited, so the URL/model are editable in Settings > AI.
 LLM7 = "https://api.llm7.io/v1/chat/completions"
-FREE_CANDS = [(LLM7, "default", {"Authorization": "Bearer unused"}),        # anonymous: codestral, ~30 requests/min
-              (LLM7, "fast", {"Authorization": "Bearer unused"}),
-              ("https://text.pollinations.ai/openai", "openai", {})]           # anonymous: 1 reply / 30 s per IP
+FREE_CANDS = [(LLM7, "default", {"Authorization": "Bearer unused"}),        # anonymous: small token allowance per minute
+              ("https://text.pollinations.ai/openai", "openai", {})]           # anonymous: 1 reply / 45 s per network
 FREE_URLS = [c[0] for c in FREE_CANDS]
-FREE_MODELS = ["default", "fast", "openai"]
-CHAT_FREE = (LLM7, "fast")        # small talk: the light model (faster, saves the free quota)
+FREE_MODELS = ["default", "openai"]
+CHAT_FREE = (LLM7, "default")
+# Services that give a FREE personal key (much faster and no shared limits). Settings > AI fills these in.
+KEY_PRESETS = [("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "https://aistudio.google.com/apikey",
+                ("flash", "gemini")),
+               ("Groq", "https://api.groq.com/openai/v1/chat/completions", "https://console.groq.com/keys", ("llama-3.3-70b", "70b", "llama")),
+               ("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "https://openrouter.ai/keys", (":free",))]
+_FREE_COOL = {}                   # (url, model) -> time when it can be tried again
+
+
+def _retry_secs(text):
+    """How long a rate-limited free service asks us to wait (from its error text), in seconds."""
+    m = re.search(r'"retry_after"\s*:\s*(\d+)', text) or re.search(r"(?:retry|wait)\D{0,20}?(\d+)\s*s", text, re.I)
+    return int(m.group(1)) if m else 60
 
 _WORK_WORDS = ("code", "كود", "error", "خطأ", "غلط", "مشكلة", "bug", "fix", "صلح", "صحح", "اكتب", "write", "function", "دالة", "def ",
                "class", "كلاس", "loop", "لوب", "python", "بايثون", "c++", "cpp", "برنامج", "program", "run", "شغل", "file", "ملف",
@@ -2843,7 +2854,7 @@ class AIClient:
         req = urllib.request.Request(url, data=body, method="POST", headers=h)
         plain = []
         got = False
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             for raw in resp:
                 if cancel.is_set():
                     return
@@ -2899,7 +2910,10 @@ class AIClient:
         The last one that worked goes first next time."""
         custom = (self.cfg.get("free_url") or "").strip()
         if custom:
-            cands = [(custom, (self.cfg.get("free_model") or "").strip() or "default", {})]
+            key = (self.cfg.get("free_key") or "").strip()
+            hdr = {"Authorization": "Bearer " + key} if key else {}
+            model = (self.cfg.get("free_model") or "").strip() or self._pick_model(custom, hdr) or "default"
+            cands = [(custom, model, hdr)]
         else:
             cands = list(FREE_CANDS)
             ok = (self.cfg.get("free_ok_url"), self.cfg.get("free_ok_model"))
@@ -2910,6 +2924,18 @@ class AIClient:
                     cands.insert(0, cands.pop(i))
                     break
         err = None
+        now = time.time()
+        if not custom:
+            ready = [c for c in cands if _FREE_COOL.get((c[0], c[1]), 0) <= now]
+            if not ready:                                   # every free service asked us to wait
+                wait = min(_FREE_COOL.get((c[0], c[1]), 0) for c in cands) - now
+                if wait > 25:
+                    raise RuntimeError("FREE_BUSY:%d" % wait)
+                while wait > 0 and not cancel.is_set():   # a short wait: just wait it out instead of failing
+                    time.sleep(0.5)
+                    wait -= 0.5
+                ready = cands
+            cands = ready
         for url, model, hdr in cands:
             if cancel.is_set():
                 return
@@ -2927,14 +2953,45 @@ class AIClient:
             except Exception as e:
                 if got:                       # failed in the middle of an answer: say so, do not restart silently
                     raise
+                if isinstance(e, urllib.error.HTTPError) and e.code in (402, 429):
+                    try:
+                        body = e.read().decode("utf-8", "replace")
+                    except Exception:
+                        body = ""
+                    secs = _retry_secs(body)
+                    _FREE_COOL[(url, model)] = time.time() + min(secs, 6 * 3600)
+                    e = RuntimeError("FREE_BUSY:%d" % min(secs, 6 * 3600))
                 err = e
         if cancel.is_set():
             return
+        if custom:
+            raise err or RuntimeError("The AI service sent an empty answer.")
+        busy = [_FREE_COOL[(c[0], c[1])] - time.time() for c in FREE_CANDS if _FREE_COOL.get((c[0], c[1]), 0) > time.time()]
+        raise RuntimeError("FREE_BUSY:%d" % min(busy)) if busy and len(busy) == len(FREE_CANDS) else (err or RuntimeError("No free AI service answered."))
+
+    def _pick_model(self, url, hdr):
+        """With a personal key and no model name: ask the service for its models and pick a good one (remembered)."""
+        if self.cfg.get("free_auto_url") == url and self.cfg.get("free_auto_model"):
+            return self.cfg["free_auto_model"]
         try:
-            for piece in self._free_get(system, messages, cancel):
-                yield piece
+            base = url.rsplit("/chat/completions", 1)[0]
+            with urllib.request.urlopen(urllib.request.Request(base + "/models", headers=dict({"User-Agent": UA}, **hdr)), timeout=15) as r:
+                ids = [m.get("id", "") for m in (json.loads(r.read()).get("data") or [])]
         except Exception:
-            raise err or RuntimeError("No free AI service answered.")
+            return None
+        ids = [i.split("/", 1)[1] if i.startswith("models/") else i for i in ids]
+        ids = [i for i in ids if not any(b in i.lower() for b in ("embed", "whisper", "tts", "image", "vision", "guard", "audio", "lite"))] or ids
+        prefs = next((p[3] for p in KEY_PRESETS if p[1] == url), ())
+        pick = None
+        for want in prefs:
+            hits = sorted([i for i in ids if want in i.lower()], reverse=True)
+            if hits:
+                pick = hits[0]
+                break
+        pick = pick or (ids[0] if ids else None)
+        if pick:
+            self.cfg["free_auto_url"], self.cfg["free_auto_model"] = url, pick
+        return pick
 
     def _anthropic(self, system, messages, cancel, max_tokens):
         base = self.cfg.get("anthropic_url", "https://api.anthropic.com").rstrip("/")
@@ -2988,6 +3045,14 @@ class AIClient:
 
     def friendly(self, e):
         prov = self.provider()
+        m = re.match(r"FREE_BUSY:(\d+)", str(e))
+        if m:
+            secs = int(m.group(1))
+            when = ("%d s" % secs) if secs < 120 else ("%d min" % (secs // 60)) if secs < 7200 else ("%d h" % (secs // 3600))
+            return _A("The free AI is busy (its shared limit is used up). Try again in about %s - or for fast, unlimited answers "
+                      "add a free key (Gemini / Groq) or a local model in Settings > AI.",
+                      "الذكاء المجاني مزحوم (خلص الحد المشترك). جرب بعد %s تقريبًا - أو للسرعة وبدون حد: حط مفتاح مجاني (Gemini / Groq) "
+                      "أو نموذج محلي من الإعدادات > الذكاء الاصطناعي.") % when
         if isinstance(e, urllib.error.HTTPError):
             try:
                 detail = json.loads(e.read().decode("utf-8", "replace"))
@@ -18005,14 +18070,30 @@ class SettingsWindow:
         self.section("Free online model")
         self.note("Used when no local model is running. Your questions and code are sent to this free service. It can be slow or "
                   "busy at times; the address can be changed here if the service moves.")
-        self.entry("Service address", "free_url", "Empty = built-in default.", width=44)
-        self.entry("Model name", "free_model", "Empty = built-in default.", width=24)
+        rk = self._row(_A("Free personal key", "مفتاح مجاني خاص"))
+        for name, url, keypage, _ in KEY_PRESETS:
+            Btn(rk, name, lambda u=url, k=keypage: self._use_preset(u, k), kind="outline", role="pop", height=30, padx=10).pack(side="left", padx=(0, 6))
+        self.note(_A("Faster and no shared limit: pick a service, sign in on the page that opens, create a free key and paste it below.",
+                     "أسرع وبدون حد مشترك: اختر خدمة، سجّل دخول في الصفحة اللي تنفتح، سوّ مفتاح مجاني والصقه تحت."))
+        self._fu = self.entry("Service address", "free_url", "Empty = built-in default.", width=44)
+        self._fk = self.entry(_A("Service key", "مفتاح الخدمة"), "free_key", _A("Only for the address above.", "للعنوان اللي فوق بس."), width=44, show="•")
+        self._fm = self.entry("Model name", "free_model", _A("Empty = picked automatically.", "فارغ = يختار تلقائي."), width=24)
 
         self.section("Claude (optional)")
         self.note("Only if you already have an Anthropic API key. Not needed for the assistant to work.")
         self.entry("API key", "ai_key", "Stored as plain text in ~/.legend_ide.json", width=44, show="•", apply=refresh_ai)
         self.entry("Claude model", "ai_model", width=28)
         self.refresh_local()
+
+    def _use_preset(self, url, keypage):
+        self.app.cfg.pop("free_auto_model", None)
+        self._fu.set(url)
+        self._fm.set("")
+        if self.app.cfg.get("free_key_url") != url:            # a key belongs to one service
+            self._fk.set("")
+        self.app.cfg["free_key_url"] = url
+        webbrowser.open(keypage)
+        self.app.toast(_A("Paste your key in 'Service key' below.", "الصق مفتاحك في خانة 'مفتاح الخدمة' تحت."), "info", 6000)
 
     # ---- AI page actions -------------------------------------------------------------------
     def _pump(self):
