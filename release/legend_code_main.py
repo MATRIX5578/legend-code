@@ -51,7 +51,7 @@ from tkinter import font as tkfont
 
 APP = "Legend Code"
 VERSION = "3.0"
-APP_BUILD = 45                    # bump on every release; the app updates itself when GitHub has a higher build
+APP_BUILD = 46                    # bump on every release; the app updates itself when GitHub has a higher build
 UPDATE_BASE = "https://github.com/MATRIX5578/legend-code/releases/latest/download/"
 HOME = os.path.expanduser("~")
 SCRIPT_PATH = os.path.abspath(sys.executable if (getattr(sys, "frozen", False) or os.path.basename(sys.executable or "").lower().startswith("legend"))
@@ -105,15 +105,6 @@ def make_theme(cfg):
         th["border"] = mix(th["border"], "#ffffff", .20 if dark else .55)
         th["hover"] = mix(th["hover"], "#ffffff", .05 if dark else .0)
     return th
-
-
-def blend_theme(a, b, p):
-    """Colour-by-colour mix of two themes (used for the smooth theme cross-fade)."""
-    out = dict(b)
-    for k, v in b.items():
-        if isinstance(v, str) and v.startswith("#") and len(v) == 7 and isinstance(a.get(k), str) and a[k].startswith("#") and len(a[k]) == 7:
-            out[k] = mix(a[k], v, p)
-    return out
 
 
 SHAPE = {"k": 1.0, "n": 2.0}
@@ -915,16 +906,6 @@ STR_AR.update({"What's New": "وش الجديد", "What's new in build %d": "و�
                "Legend Code updated to build %d": "تحدّث Legend Code للنسخة %d", "See what's new": "شوف الجديد"})
 
 # Shown once after the app updated itself, and any time from Help > What's New. Keep it short: one line per change.
-WHATS_NEW = {
-    "en": ["Go to Symbol (Ctrl+Shift+R): jump to any function or class in the open file by typing part of its name. Works for Python, C and C++.",
-           "After each update, Legend Code now tells you what changed (also in Help > What's New).",
-           "The Help menu no longer shows 'About Legend Code' twice.",
-           "Every update is now started and checked on Windows, Mac and Linux before it reaches you."],
-    "ar": ["الانتقال إلى دالة أو كلاس (Ctrl+Shift+R): اكتب جزء من الاسم وتنتقل له في الملف المفتوح. يشتغل مع بايثون و C و C++.",
-           "بعد كل تحديث، Legend Code يقول لك وش تغيّر (وتلقاها بعد في مساعدة > وش الجديد).",
-           "قائمة مساعدة ما عادت تعرض «عن Legend Code» مرتين.",
-           "كل تحديث صار ينفتح ويتجرّب على ويندوز وماك ولينكس قبل ما يوصلك."],
-}
 STR_AR.update({"Your Python is too new for %s - using Legend Code's built-in Python 3.12 (Settings > Python to change)": "نسخة بايثون عندك أجدد من اللي يدعمها %s - صرت أستخدم بايثون 3.12 اللي داخل Legend Code (تقدر تغيّره من الإعدادات > Python)",
                "Install": "ثبّت", "Package '%s' is missing": "المكتبة '%s' مو مثبتة", "Installing %s…": "جاري تثبيت %s…",
                "Could not install %s": "ما قدرت أثبّت %s", "%s installed - running again": "تم تثبيت %s - أشغّل الكود من جديد",
@@ -1086,7 +1067,7 @@ DEFAULTS = dict(
     sidebar_open=True, sidebar_view="explorer", sidebar_w=260, panel_open=False, panel_h=220, panel_tab="Terminal",
     ai_open=False, ai_w=410, folder="", files=[], active=0, recent_files=[], recent_folders=[],
     # editor
-    tab_size=4, word_wrap=False, line_numbers=True, highlight_line=True, autocomplete=True, bracket_match=True,
+    tab_size=4, minimap=True, error_lens=True, power_mode=False, word_wrap=False, line_numbers=True, highlight_line=True, autocomplete=True, bracket_match=True,
     # python / c++ / run
     python="", cxx="", cxxflags="-std=c++17 -O2 -Wall", cflags="-std=c17 -O2 -Wall", unbuffered=True,
     autosave_on_run=True, clear_on_run=True, run_args="",
@@ -1227,7 +1208,12 @@ def load_config():
         if isinstance(loaded, dict):
             saved = loaded
             cfg.update(saved)
-    except Exception:
+    except ValueError:                                  # damaged: keep a copy instead of silently writing over it
+        try:
+            shutil.copy(CONFIG_PATH, CONFIG_PATH + ".bad")
+        except OSError:
+            pass
+    except OSError:
         pass
     cfg["theme"] = THEME_ALIAS.get(cfg.get("theme"), cfg.get("theme"))
     if cfg["theme"] not in THEMES:
@@ -1250,10 +1236,134 @@ def save_config(cfg):
     try:
         tmp = CONFIG_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=1)
+            f.write(json.dumps(dict(cfg), ensure_ascii=False, indent=1))
+        if not IS_WIN:
+            os.chmod(tmp, 0o600)                        # it can hold your AI key
         os.replace(tmp, CONFIG_PATH)
     except Exception:
         pass
+
+
+def atomic_write(path, data):
+    """Write bytes so a crash, a full disk or a power cut never leaves an empty or half-written file behind."""
+    path = os.path.realpath(path)                       # keep symlinks as links
+    d = os.path.dirname(path) or "."
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".lc_", suffix=".tmp", dir=d)
+    except OSError:                                     # a folder we may not add files to: the file itself can still be writable
+        with open(path, "wb") as f:
+            f.write(data)
+        return
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            mode = os.stat(path).st_mode & 0o7777
+        except OSError:
+            um = os.umask(0)
+            os.umask(um)
+            mode = 0o666 & ~um
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        for i in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:                     # Windows: an antivirus or a running program holds the file for a moment
+                if i == 4:
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    os.remove(tmp)
+                    break
+                time.sleep(0.05 * (i + 1))
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def decode_text(raw):
+    """bytes -> (text with \\n line ends, encoding, line ending). None when it is not a text file.
+    Old Arabic files (Windows-1256) open readable, and every file is saved back exactly the way it came."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            text, enc = raw.decode("utf-16"), "utf-16"
+        except UnicodeDecodeError:
+            return None
+    else:
+        if b"\0" in raw[:8192]:
+            return None
+        if raw.startswith(b"\xef\xbb\xbf"):
+            enc = "utf-8-sig"
+        else:
+            enc = "utf-8"
+        try:
+            text = raw.decode(enc)
+        except UnicodeDecodeError:
+            enc = "latin-1"
+            try:
+                t = raw.decode("cp1256")
+                if sum(1 for ch in t if "\u0621" <= ch <= "\u064a") >= 0.6 * max(1, sum(1 for ch in t if ord(ch) > 127)):
+                    enc = "cp1256"
+            except UnicodeDecodeError:
+                pass
+            text = raw.decode(enc)
+    crlf = text.count("\r\n")
+    eol = "\r\n" if crlf and crlf >= text.count("\n") - crlf else "\n"
+    return text.replace("\r\n", "\n").replace("\r", "\n"), enc, eol
+
+
+def safe_rel(rel):
+    """A relative path from the internet, checked for every system: 'a/b.py' or None if it tries to leave its folder."""
+    rel = str(rel).replace("\\", "/")
+    parts = [x for x in rel.split("/") if x not in ("", ".")]
+    if rel.startswith("/") or not parts or len(rel) > 240:
+        return None
+    for x in parts:
+        if x == ".." or any(ch in x for ch in ':*?"<>|\0') or x.rstrip(" .") != x or \
+                re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", x):
+            return None
+    return "/".join(parts)
+
+
+def file_sig(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def move_to_trash(path):
+    """Recycle Bin / Trash instead of deleting for good. True when it worked."""
+    path = os.path.abspath(path)
+    try:
+        if IS_WIN:
+            import ctypes
+            from ctypes import wintypes
+
+            class OP(ctypes.Structure):
+                _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                            ("fFlags", ctypes.c_ushort), ("aborted", wintypes.BOOL), ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
+            buf = ctypes.create_unicode_buffer(path + "\0")             # the list must end with two zero characters
+            op = OP(None, 3, ctypes.cast(buf, wintypes.LPCWSTR), None, 0x40 | 0x10 | 0x4 | 0x400, False, None, None)
+            return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(path)
+        base = os.path.join(HOME, ".Trash") if IS_MAC else os.path.join(HOME, ".local", "share", "Trash", "files")
+        os.makedirs(base, exist_ok=True)
+        stem, ext = os.path.splitext(os.path.basename(path))
+        dst, i = os.path.join(base, stem + ext), 2
+        while os.path.lexists(dst):
+            dst, i = os.path.join(base, "%s %d%s" % (stem, i, ext)), i + 1
+        shutil.move(path, dst)
+        return True
+    except Exception:
+        return False
 
 
 def push_recent(cfg, key, path, limit=8):
@@ -1519,8 +1629,141 @@ TEMPLATES = {
 
 
 
-LANG_LABEL = {"python": "Python", "cpp": "C++", "c": "C", "text": "Text"}
-LANG_EXT = {"python": ".py", "cpp": ".cpp", "c": ".c", "text": ".txt"}
+LANG_LABEL = {"python": "Python", "cpp": "C++", "c": "C", "js": "JavaScript", "html": "HTML", "css": "CSS", "java": "Java", "json": "JSON",
+              "md": "Markdown", "text": "Text"}
+LANG_EXT = {"python": ".py", "cpp": ".cpp", "c": ".c", "js": ".js", "html": ".html", "css": ".css", "java": ".java", "json": ".json", "md": ".md",
+            "text": ".txt"}
+CURLY = ("cpp", "c", "js", "java", "css", "json")                  # languages whose blocks are { ... }
+WEB_KW = {
+    "js": set("""async await break case catch class const continue debugger default delete do else export extends finally for from function get if import
+        in instanceof let new of return set static super switch this throw try typeof var void while with yield true false null undefined""".split()),
+    "java": set("""abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if
+        implements import instanceof int interface long native new null package private protected public record return short static super switch
+        synchronized this throw throws transient true false try var void volatile while""".split()),
+    "json": {"true", "false", "null"}, "css": set(), "html": set(), "md": set()}
+WEB_BI = {
+    "js": set("""console document window Math JSON Object Array String Number Boolean Promise Date Map Set Symbol Error RegExp fetch setTimeout setInterval
+        clearTimeout clearInterval parseInt parseFloat localStorage alert addEventListener querySelector querySelectorAll getElementById module require
+        process requestAnimationFrame""".split()),
+    "java": set("System String Integer Double Boolean Long Math Scanner List ArrayList Map HashMap Set HashSet Object Override Random Arrays".split()),
+    "html": set("""html head body title meta link script style div span p a img ul ol li h1 h2 h3 h4 h5 h6 table tr td th form input button label select
+        option textarea header footer main section article nav canvas video audio source iframe br hr strong em class id href src alt type value name
+        placeholder onclick rel charset content width height""".split()),
+    "css": set("""color background background-color border border-radius margin padding display flex grid position absolute relative fixed top left right
+        bottom width height max-width min-height font-size font-family font-weight text-align line-height justify-content align-items gap
+        flex-direction transition transform animation opacity overflow cursor box-shadow z-index none auto center solid""".split())}
+JS_RE = re.compile(r"(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))|(?P<string>\"(?:\\.|[^\"\\\n])*\"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)"
+                   r"|(?P<decor>@\w+)|(?P<number>\b(?:0[xXbBoO][\da-fA-F_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?)[nLfFdD]?\b)|(?P<word>[A-Za-z_$][\w$]*)")
+CSS_RE = re.compile(r"(?P<comment>/\*[\s\S]*?(?:\*/|\Z))|(?P<string>\"[^\"\n]*\"?|'[^'\n]*'?)|(?P<at>@[\w-]+)|(?P<number>\#[\da-fA-F]{3,8}\b|-?\b\d+\.?\d*(?:[a-z]+\b|%)?)"
+                    r"|(?P<prop>--?[\w-]+(?=\s*:)|[\w-]+(?=\s*:[^{}]*[;}\n]))|(?P<sel>[.\#]?[A-Za-z][\w-]*(?=[^{};]*\{))|(?P<fn>[\w-]+(?=\())")
+HTML_RE = re.compile(r"(?P<comment><!--[\s\S]*?(?:-->|\Z))|(?P<doctype><![^>]*>)|(?P<tag></?[A-Za-z][\w:-]*)|(?P<end>/?>)|(?P<string>\"[^\"]*\"|'[^']*')"
+                     r"|(?P<attr>[A-Za-z_:@][\w:.-]*(?=\s*=))")
+MD_RE = re.compile(r"(?P<code>^```[\s\S]*?(?:^```|\Z)|`[^`\n]+`)|(?P<head>^\#{1,6}[^\n]*)|(?P<bold>\*\*[^*\n]+\*\*|__[^_\n]+__)|(?P<link>!?\[[^\]\n]*\]\([^)\n]*\))"
+                   r"|(?P<bullet>^[ \t]*(?:[-*+]|\d+[.)])(?=\s))|(?P<quote>^>[^\n]*)", re.M)
+
+
+def web_ranges(s, lang, out, base=0):
+    """Colours for JavaScript, Java, JSON, CSS, HTML (with the scripts and styles inside it) and Markdown."""
+    def add(tag, a, b):
+        out[tag].append((base + a, base + b))
+    if lang in ("js", "java", "json"):
+        kw, bi = WEB_KW[lang], WEB_BI.get(lang, ())
+        prev = ""
+        for m in JS_RE.finditer(s):
+            g, a, b = m.lastgroup, m.start(), m.end()
+            if g == "word":
+                w = m.group()
+                if w in kw:
+                    add("kw", a, b)
+                elif prev in ("class", "extends", "new", "interface"):
+                    add("ty", a, b)
+                elif w in bi:
+                    add("bi", a, b)
+                elif s[b:b + 1] == "(" or prev == "function":
+                    add("fn", a, b)
+                prev = w
+            else:
+                if g == "string" and lang == "json" and re.match(r"\s*:", s[b:b + 20]):
+                    add("fn", a, b)
+                else:
+                    add({"comment": "cm", "string": "st", "decor": "dc", "number": "nu"}[g], a, b)
+    elif lang == "css":
+        for m in CSS_RE.finditer(s):
+            add({"comment": "cm", "string": "st", "at": "kw", "number": "nu", "prop": "bi", "sel": "fn", "fn": "ty"}[m.lastgroup], m.start(), m.end())
+    elif lang == "md":
+        for m in MD_RE.finditer(s):
+            add({"code": "st", "head": "kw", "bold": "ty", "link": "fn", "bullet": "nu", "quote": "cm"}[m.lastgroup], m.start(), m.end())
+    elif lang == "html":
+        pos, inside = 0, False
+        while pos < len(s):
+            m = HTML_RE.search(s, pos)
+            if not m:
+                break
+            g, a, b = m.lastgroup, m.start(), m.end()
+            pos = b
+            if g == "comment":
+                add("cm", a, b)
+            elif g == "doctype":
+                add("pp", a, b)
+            elif g == "tag":
+                add("kw", a, b)
+                inside = m.group().lower()
+            elif g == "end":
+                add("kw", a, b)
+                if inside in ("<script", "<style") and m.group() == ">":
+                    close = re.compile(r"</%s" % inside[1:], re.I).search(s, b)
+                    e = close.start() if close else len(s)
+                    web_ranges(s[b:e], "js" if inside == "<script" else "css", out, base + b)
+                    pos = e
+                inside = False
+            elif inside:                                    # quotes and x= only mean something inside a tag
+                add("st" if g == "string" else "fn", a, b)
+    return out
+
+
+BLOCK_COMMENT = {"html": ("<!-- ", " -->"), "md": ("<!-- ", " -->"), "css": ("/* ", " */")}
+
+
+def toggle_block_comment(lines, lang):
+    a, b = BLOCK_COMMENT[lang]
+    body = [l for l in lines if l.strip()]
+    if not body:
+        return list(lines)
+    if all(l.strip().startswith(a.strip()) and l.strip().endswith(b.strip()) for l in body):
+        return [re.sub(r"^(\s*)%s ?(.*?) ?%s\s*$" % (re.escape(a.strip()), re.escape(b.strip())), r"\1\2", l) for l in lines]
+    return [(l[:len(l) - len(l.lstrip())] + a + l.strip() + b) if l.strip() else l for l in lines]
+
+
+HTML_START = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My page</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #12151c; color: #f6ebd0; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+    button { font-size: 20px; padding: 12px 28px; border: 0; border-radius: 12px; background: #f2b84b; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Hello!</h1>
+    <button id="b">Clicked 0 times</button>
+  </main>
+  <script>
+    let n = 0;
+    const b = document.getElementById("b");
+    b.onclick = () => { n++; b.textContent = `Clicked ${n} times`; };
+  </script>
+</body>
+</html>
+"""
+TEMPLATES["Web page — HTML, CSS, JavaScript"] = ("html", HTML_START)
+STR_AR.update({"X-ray: watch the code run": "الأشعة: شف الكود يشتغل", "Legend Agent: build it for me": "Legend Agent: ابنه لي",
+               "Code Studio: picture or video": "Code Studio: صورة أو فيديو", "My progress": "تقدمي", "Power mode: On": "وضع القوة: شغال",
+               "Power mode: Off": "وضع القوة: طافي", "Go to definition": "روح للتعريف", "Rename everywhere in the file…": "غيّر الاسم في الملف كله…",
+               "Picture or video of this code": "صورة أو فيديو لهذا الكود", "New web page": "صفحة ويب جديدة"})
+TEMPLATES["JavaScript — Hello"] = ("js", 'const names = ["Sara", "Ali"];\n\nfor (const n of names) {\n    console.log(`Hello, ${n}!`);\n}\n')
 
 
 def detect_lang(path):
@@ -1533,7 +1776,8 @@ def detect_lang(path):
         return "cpp"
     if e == ".c":
         return "c"
-    return "text"
+    return {".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "js", ".ts": "js", ".tsx": "js", ".html": "html", ".htm": "html", ".xml": "html",
+            ".svg": "html", ".css": "css", ".json": "json", ".lgame": "json", ".java": "java", ".md": "md", ".markdown": "md"}.get(e, "text")
 
 
 # ----------------------------------------------------------------------------
@@ -1616,6 +1860,8 @@ def compute_ranges(s, lang):
                     out["ty"].append((m.start(), m.end()))
                 elif s[m.end():m.end() + 1] == "(":
                     out["fn"].append((m.start(), m.end()))
+    elif lang in WEB_KW:
+        web_ranges(s, lang, out)
     return out
 
 
@@ -1662,9 +1908,15 @@ def newline_indent(before, after, lang, tab=TAB):
             extra = tab
         elif re.match(r"\s*(return|break|continue|pass|raise)\b", code) and base.endswith(tab):
             base = base[:-len(tab)]
-    elif lang in ("cpp", "c"):
+    elif lang in CURLY:
         last = code[-1:]
         if last and last in "{([":
+            extra = tab
+    elif lang == "html":
+        m = re.search(r"<([A-Za-z][\w-]*)[^<>]*(?<!/)>$", code)
+        if m and m.group(1).lower() not in ("br", "hr", "img", "input", "meta", "link", "source"):
+            if after.lstrip().startswith("</"):
+                return "\n" + base + tab + "\n" + base, len("\n" + base)
             extra = tab
     closer = after.lstrip()[:1]
     if extra and last and closer and {"(": ")", "[": "]", "{": "}"}.get(last) == closer:
@@ -2028,6 +2280,18 @@ def completions(lang, line_before, doc, force=False, cur_line=1):
     m = re.search(r"([A-Za-z_]\w*)$", line_before)
     prefix = m.group(1) if m else ""
     head = line_before[:len(line_before) - len(prefix)]
+    if lang in WEB_KW and lang != "md":
+        m = re.search(r"([A-Za-z_$][\w$-]*)$" if lang == "css" else r"([A-Za-z_$][\w$]*)$", line_before)
+        prefix = m.group(1) if m else ""
+        if not prefix and not force:
+            return [], prefix
+        pl, seen, out = prefix.lower(), {prefix}, []
+        for kind, src in (("k", WEB_KW[lang]), ("b", WEB_BI.get(lang, ())), ("w", re.findall(r"[A-Za-z_$][\w$]{2,}", doc))):
+            for n in sorted(set(src), key=str.lower):
+                if n not in seen and n.lower().startswith(pl):
+                    seen.add(n)
+                    out.append((n, kind))
+        return out[:80], prefix
     if lang not in ("python", "cpp", "c"):
         return [], prefix
     py = lang == "python"
@@ -2270,7 +2534,7 @@ class Runner:
     """Runs build / run steps on a worker thread; everything the UI needs arrives through self.q."""
 
     def __init__(self):
-        self.q = queue.Queue()
+        self.q = queue.Queue(maxsize=64)       # a program that prints without end waits for the window instead of filling the memory
         self.proc = None
         self.gen = 0
         self.running = False
@@ -2288,6 +2552,12 @@ class Runner:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=4,
                                creationflags=subprocess.CREATE_NO_WINDOW)
             except Exception:
+                pass
+        else:
+            try:
+                if os.getpgid(p.pid) == p.pid:          # our run step leads its own group: take its helpers with it
+                    os.killpg(p.pid, 9)
+            except (OSError, AttributeError):
                 pass
         try:
             p.kill()
@@ -2332,7 +2602,12 @@ class Runner:
                 pass
 
     def _put(self, gen, *item):
-        self.q.put((gen,) + item)
+        while True:
+            try:
+                return self.q.put((gen,) + item, timeout=0.2)
+            except queue.Full:
+                if gen != self.gen and item[0] != "done":      # stopped meanwhile: nobody needs this text any more
+                    return
 
     def _work(self, gen, steps):
         t0 = time.time()
@@ -2368,7 +2643,7 @@ class Runner:
                     env["PYTHONIOENCODING"] = "utf-8"
                     env["PYTHONUTF8"] = "1"
                     p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, env=env, creationflags=self._flags())
+                                         stderr=subprocess.PIPE, env=env, creationflags=self._flags(), start_new_session=not IS_WIN)
                     self.proc = p
                     self._put(gen, "started")
                     ths = []
@@ -2394,7 +2669,9 @@ class Runner:
         dec = codecs.getincrementaldecoder("utf-8")("replace")
         try:
             while True:
-                b = stream.read1(65536) if hasattr(stream, "read1") else stream.read(1)
+                if gen != self.gen:
+                    break
+                b = stream.read1(8192) if hasattr(stream, "read1") else stream.read(1)
                 if not b:
                     break
                 s = dec.decode(b)
@@ -2808,6 +3085,10 @@ class AIClient:
             return "Local · " + self.ollama_model()
         if p == "anthropic":
             return "Claude · " + self.cfg.get("ai_model", "")
+        url = (self.cfg.get("free_url") or "").strip()
+        if url:
+            name = next((k[0] for k in KEY_PRESETS if k[1] == url), urllib.parse.urlsplit(url).netloc or "custom")
+            return "%s · %s" % (name, (self.cfg.get("free_model") or self.cfg.get("free_auto_model") or "auto"))
         return "Free · built-in"
 
     def private(self):
@@ -2891,20 +3172,6 @@ class AIClient:
             if piece:
                 yield piece
 
-    def _free_get(self, system, messages, cancel):
-        """Last resort: the simple GET text endpoint (works for anonymous users when the chat endpoint is refused)."""
-        import urllib.parse
-        last = messages[-1]["content"] if messages else ""
-        prompt = (last[-6000:])
-        url = "https://text.pollinations.ai/" + urllib.parse.quote(prompt, safe="") + "?" + urllib.parse.urlencode(
-            {"system": system[:1500], "model": "openai"})
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            text = r.read().decode("utf-8", "replace").strip()
-        if not text:
-            raise RuntimeError("The free AI service sent an empty answer.")
-        yield text
-
     def _free(self, system, messages, cancel, max_tokens, chat=False):
         """Free online models, tried ONE at a time (parallel requests only burn the per-IP limits).
         The last one that worked goes first next time."""
@@ -2980,7 +3247,7 @@ class AIClient:
         except Exception:
             return None
         ids = [i.split("/", 1)[1] if i.startswith("models/") else i for i in ids]
-        ids = [i for i in ids if not any(b in i.lower() for b in ("embed", "whisper", "tts", "image", "vision", "guard", "audio", "lite"))] or ids
+        ids = [i for i in ids if not any(b in i.lower() for b in ("embed", "whisper", "tts", "image", "vision", "guard", "audio", "lite", "live", "robotics", "computer", "veo", "imagen", "gemma", "aqa"))] or ids
         prefs = next((p[3] for p in KEY_PRESETS if p[1] == url), ())
         pick = None
         for want in prefs:
@@ -3061,6 +3328,15 @@ class AIClient:
             except Exception:
                 detail = None
             c = e.code
+            if prov == "free" and (self.cfg.get("free_url") or "").strip():
+                who = self.describe().split(" · ")[0]
+                if c in (400, 401, 403):
+                    return _A("%s did not accept the key (%d). Paste it again in Settings > AI. %s",
+                              "%s ما قبل المفتاح (%d). الصقه من جديد في الإعدادات > الذكاء الاصطناعي. %s") % (who, c, (detail or "")[:160])
+                if c in (402, 429):
+                    return _A("%s: your free limit for now is used up. Wait a minute and try again.",
+                              "%s: خلص حدك المجاني الحين. انتظر دقيقة وجرب.") % who
+                return "%s: error %d. %s" % (who, c, (detail or "")[:160])
             if prov == "free":
                 if c in (402, 429):
                     return ("The free AI service is busy right now (rate limit). Wait a minute and try again, "
@@ -3277,11 +3553,13 @@ def py_lint(src):
     return out[:200]
 
 
-def cpp_check(src, compiler):
+def cpp_check(src, compiler, lang="cpp", cwd=None):
     """Compile-check C/C++ text without building it (g++ -fsyntax-only). Returns [(line, col, end, kind, msg)]."""
     try:
-        cp = subprocess.run([compiler, "-fsyntax-only", "-x", "c++", "-std=c++17", "-fdiagnostics-color=never", "-"],
-                            input=src, capture_output=True, text=True, timeout=12,
+        c = lang == "c"
+        cp = subprocess.run([compiler,
+                             "-fsyntax-only", "-x", "c" if c else "c++", "-std=c17" if c else "-std=c++17", "-fdiagnostics-color=never", "-"],
+                            input=src, capture_output=True, encoding="utf-8", errors="replace", timeout=12, cwd=cwd or None,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return None
@@ -3407,7 +3685,7 @@ class LivePreview:
 
     def __init__(self, app):
         import http.server
-        self.app, self.rev, self.ed = app, 0, None
+        self.app, self.rev, self.ed, self.text, self.name = app, 0, None, "", ""
         me = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -3415,6 +3693,8 @@ class LivePreview:
                 pass
 
             def do_GET(self):
+                if (self.headers.get("Host") or "") not in ("127.0.0.1:%d" % me.port, "localhost:%d" % me.port):
+                    return self._send(403, b"", "text/plain")     # a web page must not reach your files through a fake host name
                 p = urllib.parse.urlparse(self.path).path
                 if p == "/__rev":
                     return self._send(200, str(me.rev).encode(), "text/plain")
@@ -3447,13 +3727,9 @@ class LivePreview:
               ".then(function(v){if(r===null)r=v;else if(v!==r)location.reload()}).catch(function(){})},600)})();</script>")
 
     def page(self):
-        ed = self.ed
-        try:
-            text = ed.get_text() if ed is not None else ""
-        except tk.TclError:
-            text = ""
-        name = (ed.title() if ed is not None else "") or ""
-        if name.lower().endswith((".md", ".markdown")):
+        ed, text = self.ed, self.text                     # read on the server's thread: never touches Tk
+        name = self.name
+        if ed is not None and ed.lang == "md":
             th = self.app.theme
             css = ("body{font:16px/1.6 -apple-system,Segoe UI,Tahoma,sans-serif;max-width:860px;margin:40px auto;padding:0 24px;"
                    "background:%s;color:%s}a{color:%s}code{background:rgba(127,127,127,.18);padding:2px 5px;border-radius:5px;font-family:Consolas,Menlo,monospace}"
@@ -3470,13 +3746,14 @@ class LivePreview:
         return text + self.RELOAD
 
     def show(self, ed):
-        self.ed = ed
+        self.ed, self.text, self.name = ed, ed.get_text(), ed.title()
         self.rev += 1
         import webbrowser
         webbrowser.open("http://127.0.0.1:%d/" % self.port)
 
     def changed(self, ed):
         if ed is self.ed:
+            self.text = ed.get_text()
             self.rev += 1
 
 
@@ -3567,7 +3844,7 @@ def daily_check(code, lang, tests, cfg):
             src, exe = os.path.join(d, "main.cpp"), os.path.join(d, "main.exe" if IS_WIN else "main")
             with open(src, "w", encoding="utf-8") as f:
                 f.write(code)
-            cp = subprocess.run([cc, "-O1", "-std=c++17", src, "-o", exe], capture_output=True, text=True, timeout=60, creationflags=flags)
+            cp = subprocess.run([cc, "-O1", "-std=c++17", src, "-o", exe], capture_output=True, encoding="utf-8", errors="replace", timeout=60, creationflags=flags)
             if cp.returncode:
                 return (cp.stderr or cp.stdout)[-1500:]
             cmd = [exe]
@@ -3575,12 +3852,12 @@ def daily_check(code, lang, tests, cfg):
             src = os.path.join(d, "main.py")
             with open(src, "w", encoding="utf-8") as f:
                 f.write(code)
-            cmd = [find_python(cfg) or sys.executable, "-I", src]
+            cmd = [find_python(cfg) or sys.executable, "-I", "-X", "utf8", src]
         norm = lambda s: "\n".join(l.rstrip() for l in s.replace("\r\n", "\n").strip("\n").split("\n")).strip()
         out = []
         for inp, exp in tests:
             try:
-                r = subprocess.run(cmd, input=inp + "\n", capture_output=True, text=True, timeout=6, creationflags=flags)
+                r = subprocess.run(cmd, input=inp + "\n", capture_output=True, encoding="utf-8", errors="replace", timeout=6, creationflags=flags)
                 got = r.stdout if r.returncode == 0 else (r.stdout + r.stderr)
             except subprocess.TimeoutExpired:
                 got = tr("(took too long - an endless loop?)")
@@ -3625,14 +3902,27 @@ def unpack_game(content, name):
     path, i = base, 2
     while os.path.exists(path):
         path, i = "%s %d" % (base, i), i + 1
-    for rel, v in data.get("files", {}).items():
-        if rel.startswith("/") or ".." in rel.split("/"):
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, dict) or "project.lgame" not in files or len(files) > 400:
+        raise ValueError(tr("This folder is not a Legend Engine game"))
+    for rel, v in files.items():
+        rel = safe_rel(rel)
+        if rel is None or not isinstance(v, dict):
             continue
         dst = os.path.join(path, *rel.split("/"))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "wb") as f:
             f.write(v["t"].encode("utf-8") if "t" in v else base64.b64decode(v.get("b", "")))
     return path
+
+
+def game_scripts(content):
+    """[(file, code)] of the Python scripts inside a published game - they run on your computer when you press Play."""
+    try:
+        files = json.loads(content).get("files", {})
+        return [(k, v.get("t", "")) for k, v in sorted(files.items()) if k.lower().endswith((".py", ".pyw")) and isinstance(v, dict)]
+    except (ValueError, AttributeError):
+        return []
 
 
 PEER_COLORS = ("#ff6b9a", "#4fc3ff", "#7ee081", "#ffb347", "#c792ea", "#5ad1e6")
@@ -3821,7 +4111,7 @@ def lc_tree_style(th):
 
 def make_join_code():
     alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-    return "".join(random.choice(alphabet) for _ in range(6))
+    return "".join(random.SystemRandom().choice(alphabet) for _ in range(6))
 
 
 STR_ES = {
@@ -3891,10 +4181,10 @@ def build_app(py, name, source, out, data_dir=None, windowed=False, needs=(), da
     if r.returncode != 0 or needs:
         say(_A("Getting the app builder (one time, needs internet)…", "يجهز أداة البناء (مرة وحدة، يحتاج إنترنت)…"))
         r = subprocess.run([py, "-m", "pip", "install", "--user", "--prefer-binary", "pyinstaller"] + list(needs), capture_output=True,
-                           text=True, timeout=900, creationflags=flags)
+                           encoding="utf-8", errors="replace", timeout=900, creationflags=flags)
         if r.returncode != 0:
             r = subprocess.run([py, "-m", "pip", "install", "--prefer-binary", "pyinstaller"] + list(needs), capture_output=True,
-                               text=True, timeout=900, creationflags=flags)
+                               encoding="utf-8", errors="replace", timeout=900, creationflags=flags)
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip() else "pip failed")
     say(_A("Building %s - this takes a minute or two…", "يبني %s - ياخذ دقيقة أو دقيقتين…") % name)
@@ -3913,7 +4203,7 @@ def build_app(py, name, source, out, data_dir=None, windowed=False, needs=(), da
             dest = data_as if os.path.isfile(p) else os.path.join(data_as, fn)
             cmd += ["--add-data", "%s%s%s" % (p, os.pathsep, dest)]
     cmd.append(main)
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=tmp, creationflags=flags)
+    r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=1800, cwd=tmp, creationflags=flags)
     shutil.rmtree(tmp, ignore_errors=True)
     if r.returncode != 0:
         raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip().splitlines()[-1][:240])
@@ -4912,7 +5202,7 @@ def fold_ranges(text, lang):
         for _, s0 in stack:
             if last > s0:
                 out[s0 + 1] = last + 1
-    elif lang in ("cpp", "c"):
+    elif lang in CURLY:
         clean = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
                        lambda m: re.sub(r"[^\n]", " ", m.group()), text, flags=re.S)
         stack = []
@@ -5025,6 +5315,8 @@ class Editor(tk.Frame):
         self.lang = lang or detect_lang(path)
         self.dirty = False
         self.untitled_n = None
+        self.encoding, self.eol = "utf-8", "\n"      # how the file on disk is written; kept on save
+        self.disk, self.conflict = None, False        # (mtime, size) of the file when it was read / saved
         self.syn_line = None
         self.syn_msg = ""
         self.run_errs = set()
@@ -5042,10 +5334,15 @@ class Editor(tk.Frame):
                             spacing3=1)
         self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.text.yview, style="Legend.Vertical.TScrollbar")
         self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self.text.xview, style="Legend.Horizontal.TScrollbar")
-        self.text.configure(yscrollcommand=self._yscroll, xscrollcommand=self.hbar.set)
+        self.text.configure(yscrollcommand=self._yscroll, xscrollcommand=lambda a, b: (self.hbar.set(a, b), self.schedule_ln()))
         self.ln.grid(row=0, column=0, sticky="ns")
         self.text.grid(row=0, column=1, sticky="nsew")
-        self.vbar.grid(row=0, column=2, sticky="ns")
+        self.mm = tk.Canvas(self, width=84, highlightthickness=0, bd=0, cursor="arrow")
+        self.mm.bind("<Button-1>", self._mm_jump)
+        self.mm.bind("<B1-Motion>", self._mm_jump)
+        self._mm_job, self._mm_img = None, None
+        self._lens_pool, self._lens_sig = [], None
+        self.vbar.grid(row=0, column=3, sticky="ns")
         self.hbar.grid(row=1, column=1, sticky="ew")
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
@@ -5081,6 +5378,11 @@ class Editor(tk.Frame):
             self.ln.grid()
         else:
             self.ln.grid_remove()
+        if cfg.get("minimap", True) and not cfg.get("lite"):
+            self.mm.grid(row=0, column=2, sticky="ns")
+            self.schedule_mm(50)
+        else:
+            self.mm.grid_remove()
         try:
             t.configure(tabs=(str(self.app.font.measure("0") * len(self.tab)),))
         except tk.TclError:
@@ -5109,7 +5411,7 @@ class Editor(tk.Frame):
         return self.text.get("1.0", "end-1c")
 
     def comment_token(self):
-        return "// " if self.lang in ("cpp", "c") else "# "
+        return "// " if self.lang in ("cpp", "c", "js", "java") else "# "
 
     def set_lang(self, lang):
         self.lang = lang
@@ -5154,6 +5456,10 @@ class Editor(tk.Frame):
         B("<Control-slash>", lambda e: (self.toggle_comment(), "break")[1])
         B("<Control-d>", lambda e: (self.duplicate_line(), "break")[1])
         B("<Control-K>", lambda e: (self.delete_line(), "break")[1])
+        t.bind("<F2>", lambda e: (self.app.rename_symbol(), "break")[1])
+        t.bind("<F12>", lambda e: (self.app.goto_definition(self), "break")[1])
+        t.bind("<Command-Button-1>" if IS_MAC else "<Control-Button-1>", lambda e: (t.mark_set("insert", "@%d,%d" % (e.x, e.y)),
+                                                                                     self.app.goto_definition(self), "break")[2])
         t.bind("<Alt-Up>", lambda e: (self.move_lines(-1), "break")[1])
         t.bind("<Alt-Down>", lambda e: (self.move_lines(1), "break")[1])
         B("<Control-a>", lambda e: (self.select_all(), "break")[1], ctrl=False)
@@ -5187,6 +5493,8 @@ class Editor(tk.Frame):
         t.configure(bg=th["bg"], fg=th["fg"], insertbackground=th["accent"], selectbackground=th["sel"],
                     selectforeground=th["fg"], inactiveselectbackground=th["sel"])
         self.ln.configure(bg=th["bg"])
+        self.mm.configure(bg=th["bg"])
+        self.schedule_mm(80)
         self.configure(bg=th["bg"])
         for tag in TAGS:
             t.tag_configure(tag, foreground=th[tag])
@@ -5212,6 +5520,7 @@ class Editor(tk.Frame):
     def _yscroll(self, a, b):
         self.vbar.set(a, b)
         self.schedule_ln()
+        self._mm_view()
         if self.windowed:
             if self._hlv:
                 self.after_cancel(self._hlv)
@@ -5230,6 +5539,7 @@ class Editor(tk.Frame):
         self._ln_job = None
         c, t, th = self.ln, self.text, T()
         if not self.app.cfg.get("line_numbers", True):
+            self._lens()
             return
         total = int(t.index("end-1c").split(".")[0])
         w = self.app.font.measure("0") * max(3, len(str(total))) + 44
@@ -5276,6 +5586,145 @@ class Editor(tk.Frame):
             if ny <= y:                      # below the last line Tk keeps answering with that line -> stop
                 break
             y = ny
+        self._lens()
+
+    # ---- error lens: the message sits at the end of the line it is about ----
+    def _lens(self):
+        t, app = self.text, self.app
+        want = []
+        if app.cfg.get("error_lens", True) and self.lang != "text":
+            items = {}
+            for l, c0, c1, kind, msg in getattr(self, "lint", None) or []:
+                if kind != "hint":
+                    items.setdefault(l, (kind, msg))
+            for d in app.diags_run if self.run_errs else ():
+                if d["line"] in self.run_errs and app._find_editor(d["path"]) is self:
+                    items[d["line"]] = (d["kind"], explain_short(d["msg"]) or d["msg"])
+            if self.syn_line:
+                items[self.syn_line] = ("error", explain_short("SyntaxError: " + re.sub(r"\s*\(line \d+\)$", "", self.syn_msg)) or self.syn_msg)
+            width = t.winfo_width()
+            for l, (kind, msg) in sorted(items.items()):
+                try:
+                    d = t.dlineinfo("%d.end" % l)
+                except tk.TclError:
+                    d = None
+                if d and len(want) < 12:
+                    x = max(d[0] + d[2] + 26, 30)
+                    if width - x > 90:
+                        want.append((x, d[1], d[3], kind, msg.split("\n")[0], width - x - 8))
+        sig = (tuple(want), T()["bg"])
+        if sig == self._lens_sig:
+            return
+        self._lens_sig = sig
+        th = T()
+        while len(self._lens_pool) < len(want):
+            lb = tk.Label(t, bd=0, padx=7, pady=0, anchor="w", cursor="hand2")
+            lb.bind("<Button-1>", lambda e, lb=lb: self._lens_click(lb))
+            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                lb.bind(seq, lambda e, seq=seq: t.event_generate(seq, delta=e.delta) if seq == "<MouseWheel>" else t.event_generate(seq))
+            self._lens_pool.append(lb)
+        f = app.ui_font
+        for lb, (x, y, h, kind, msg, room) in zip(self._lens_pool, want):
+            col = th["red"] if kind == "error" else th["yellow"]
+            if f.measure(msg) > room - 14:
+                n = max(4, int(len(msg) * (room - 26) / max(1, f.measure(msg))))
+                msg = msg[:n] + "…"
+            lb.configure(text=visual(msg), font=f, fg=col, bg=mix(th["bg"], col, .13))
+            lb.place(x=x, y=y + 1, height=max(14, h - 2), bordermode="outside")     # Text adds its padding to children otherwise
+            lb._line = None
+        for lb in self._lens_pool[len(want):]:
+            lb.place_forget()
+
+    def _lens_click(self, lb):
+        """A click on the message: jump there and offer the assistant's help."""
+        t = self.text
+        t.mark_set("insert", "@0,%d" % (lb.winfo_y() + 4))
+        t.mark_set("insert", "insert lineend")
+        t.focus_set()
+        self.on_cursor()
+        self.app.toast(lb.cget("text"), "warn", 7000, action=(tr("Fix with AI"), lambda: self.app.ai_panel.quick("fix")))
+
+    # ---- minimap ----
+    def schedule_mm(self, ms=450):
+        if self._mm_job is None and self.app.cfg.get("minimap", True) and not self.app.cfg.get("lite"):
+            self._mm_job = self.after(ms, self._mm_draw)
+
+    def _mm_draw(self):
+        """The whole file as a small picture: two pixels per line, one per character, in the colours of the code."""
+        self._mm_job = None
+        if not self.winfo_ismapped() or not self.mm.winfo_ismapped():
+            return
+        th, src = T(), self.get_text()
+        lines = src.split("\n")
+        self._mm_n = len(lines)
+        if len(src) > 400_000 or len(lines) > 6000:
+            self.mm.delete("all")
+            self._mm_img = None
+            return
+        W = 76
+        rgb = lambda c: bytes(_rgb(mix(th["bg"], c, .62))) + b"\xff"
+        bg = bytes(_rgb(th["bg"])) + b"\xff"
+        rows = [bytearray(bg * W) for _ in lines]
+        base = rgb(th["fg"])
+        for i, l in enumerate(lines):
+            r = rows[i]
+            for k, ch in enumerate(l[:W].expandtabs(4)[:W]):
+                if ch != " ":
+                    r[k * 4:k * 4 + 4] = base
+        if self.lang != "text":
+            starts = line_starts(src)
+            for tag, lst in compute_ranges(src, self.lang).items():
+                col = rgb(th[tag])
+                for a, b in lst:
+                    ln = bisect.bisect_right(starts, a) - 1
+                    while a < b and ln < len(lines):
+                        c0, e = a - starts[ln], min(b, starts[ln] + len(lines[ln]))
+                        r = rows[ln]
+                        for k in range(c0, min(W, e - starts[ln])):
+                            if lines[ln][k] != " ":
+                                r[k * 4:k * 4 + 4] = col
+                        ln += 1
+                        a = starts[ln] if ln < len(starts) else b
+        gap = bg * W
+        out = []
+        for r in rows:
+            out += [bytes(r), gap] if len(lines) <= 1500 else [bytes(r)]
+        self._mm_k = 2 if len(lines) <= 1500 else 1
+        try:
+            self._mm_img = _photo(W, len(out), out)
+        except tk.TclError:
+            return
+        self._mm_view()
+
+    def _mm_top(self):
+        """How far the picture is scrolled when the file is taller than the window."""
+        h = self.mm.winfo_height()
+        full = self._mm_n * self._mm_k
+        a, b = self.text.yview()
+        return -max(0, full - h + 12) * (a / max(1e-6, 1 - (b - a)) if b - a < 1 else 0)
+
+    def _mm_view(self):
+        if self._mm_img is None or not self.mm.winfo_ismapped():
+            return
+        c, th = self.mm, T()
+        c.delete("all")
+        top = self._mm_top()
+        a, b = self.text.yview()
+        full = self._mm_n * self._mm_k
+        c.create_rectangle(0, 6 + top + a * full, 90, 6 + top + max(b * full, a * full + 8), fill=mix(th["bg"], th["fg"], .08), outline="")
+        c.create_image(6, 6 + top, image=self._mm_img, anchor="nw")
+        if self.syn_line:
+            y = 6 + top + self.syn_line * self._mm_k
+            c.create_rectangle(0, y - 2, 4, y + 2, fill=th["red"], outline="")
+        # the picture is opaque: draw the visible part's frame over it
+        c.create_rectangle(0, 6 + top + a * full, 83, 6 + top + max(b * full, a * full + 8), outline=mix(th["bg"], th["accent"], .55))
+
+    def _mm_jump(self, e):
+        if self._mm_img is None:
+            return
+        full = max(1, self._mm_n * self._mm_k)
+        a, b = self.text.yview()
+        self.text.yview_moveto(max(0.0, (e.y - 6 - self._mm_top()) / full - (b - a) / 2))
 
     # ---- change handling ----------------------------------------------
     def _on_modified(self, e=None):
@@ -5304,6 +5753,7 @@ class Editor(tk.Frame):
             self.after_cancel(self._fold_job)
         self._fold_job = self.after(500 if n < 2500 else 1500, self.refresh_folds)
         self.schedule_ln()
+        self.schedule_mm()
 
     def highlight(self):
         """Colour the code. Small files are coloured whole; big files only around the visible part."""
@@ -5363,6 +5813,15 @@ class Editor(tk.Frame):
                 self.syn_msg = "%s (line %s)" % (e.msg, e.lineno)
             except Exception:
                 pass
+        elif self.lang == "json" and self.get_text().strip():
+            try:
+                json.loads(self.get_text())
+            except ValueError as e:
+                if getattr(e, "lineno", None):
+                    self.syn_line, self.syn_msg = e.lineno, "%s (line %s)" % (e.msg, e.lineno)
+                    t.tag_add("synerr", "%d.0" % e.lineno, "%d.0" % (e.lineno + 1))
+            except RecursionError:
+                pass
         self.lint = []
         for tag in ("lint_err", "lint_warn", "lint_hint"):
             if tag != "lint_err" or not self.syn_line:
@@ -5387,6 +5846,7 @@ class Editor(tk.Frame):
                 t.tag_add(tag, "%d.%d" % (ln, c0), "%d.%d" % (ln, max(c1, c0 + 1)))
             except tk.TclError:
                 pass
+        self.schedule_ln()
         self.app.update_problems_syntax(self)
 
     def _cpp_check_soon(self):
@@ -5396,23 +5856,24 @@ class Editor(tk.Frame):
             cc = shutil.which("g++") or shutil.which("clang++")
         if not cc or getattr(self, "_cpp_busy", False):
             return
-        src, rev = self.get_text(), self.rev
+        src, rev, box = self.get_text(), self.rev, []
+        lang, cwd = self.lang, os.path.dirname(self.path) if self.path and os.path.isdir(os.path.dirname(self.path)) else None
         self._cpp_busy = True
+        threading.Thread(target=lambda: box.append(cpp_check(src, cc, lang, cwd)), daemon=True).start()
 
-        def work():
-            res = cpp_check(src, cc)
-            try:
-                self.after(0, lambda: done(res))
-            except (tk.TclError, RuntimeError):
-                pass
-
-        def done(res):
-            self._cpp_busy = False
-            if res is None or rev != self.rev:
+        def wait():
+            if not self.winfo_exists():
                 return
-            self.lint = res
-            self._paint_lint()
-        threading.Thread(target=work, daemon=True).start()
+            if not box:
+                self.after(120, wait)
+                return
+            self._cpp_busy = False
+            if rev != self.rev:                               # typed meanwhile: check the new text
+                self._cpp_check_soon()
+            elif box[0] is not None:
+                self.lint = box[0]
+                self._paint_lint()
+        self.after(120, wait)
 
     def _lint_hover(self, e):
         if getattr(self, "_lt_job", None):
@@ -5517,6 +5978,8 @@ class Editor(tk.Frame):
         ch = e.char
         if not ch or len(ch) != 1 or not ch.isprintable():
             return None
+        if self.app.cfg.get("power_mode") and not e.state & 0x4:
+            self.after_idle(lambda: self.app.power_hit(self))
         t = self.text
         has_sel = bool(t.tag_ranges("sel"))
         before = t.get("insert linestart", "insert")
@@ -5545,11 +6008,17 @@ class Editor(tk.Frame):
             t.insert("insert", ch + close)
             t.mark_set("insert", "insert-1c")
             return "break"
+        if ch == ">" and self.lang == "html" and not has_sel and self.app.cfg.get("auto_pair", True):
+            m = re.search(r"<([A-Za-z][\w-]*)(?:\s[^<>]*)?$", before)          # <div> writes its own </div>
+            if m and not before.endswith("/") and m.group(1).lower() not in ("br", "hr", "img", "input", "meta", "link", "source"):
+                t.insert("insert", "></%s>" % m.group(1))
+                t.mark_set("insert", "insert-%dc" % (len(m.group(1)) + 3))
+                return "break"
         if ch in ")]}":
             if after[:1] == ch and not has_sel:
                 t.mark_set("insert", "insert+1c")
                 return "break"
-            if ch == "}" and before.strip() == "" and before.endswith(" ") and self.lang in ("cpp", "c"):
+            if ch == "}" and before.strip() == "" and before.endswith(" ") and self.lang in CURLY:
                 n = min(len(self.tab), len(before) - len(before.rstrip(" ")))
                 t.delete("insert-%dc" % n, "insert")
         return None
@@ -5660,7 +6129,8 @@ class Editor(tk.Frame):
         t = self.text
         had_sel = bool(t.tag_ranges("sel"))
         lines = self._get_lines(l1, l2)
-        self._replace_lines(l1, l2, toggle_comment(lines, self.comment_token()))
+        self._replace_lines(l1, l2, toggle_block_comment(lines, self.lang) if self.lang in BLOCK_COMMENT else
+                            lines if self.lang == "json" else toggle_comment(lines, self.comment_token()))
         if had_sel:
             t.tag_add("sel", "%d.0" % l1, "%d.end" % l2)
 
@@ -5726,7 +6196,7 @@ class Editor(tk.Frame):
             return
         before = t.get("insert linestart", "insert")
         after = t.get("insert", "insert lineend")
-        cm = "#" if self.lang == "python" else "//"
+        cm = {"python": "#", "html": "<!--", "css": "/*"}.get(self.lang, "//")
         if after[:1].isalnum() or after[:1] == "_" or in_string(before) or \
                 (cm in before and not re.search(r"['\"].*" + re.escape(cm), before)):
             self.popup.hide()
@@ -5783,7 +6253,7 @@ class Editor(tk.Frame):
 
     def destroy(self):
         """Cancel pending timers first - a timer that fires after its widget is gone pops up a Tcl error dialog."""
-        for name in ("_hl", "_chk", "_cc", "_hlv", "_ln_job", "_fold_job"):
+        for name in ("_hl", "_chk", "_cc", "_hlv", "_ln_job", "_fold_job", "_mm_job"):
             job = getattr(self, name, None)
             if job:
                 try:
@@ -5807,7 +6277,7 @@ class Editor(tk.Frame):
     def refresh_folds(self):
         self._fold_job = None
         t = self.text
-        if self.lang in ("python", "cpp", "c") and int(t.index("end-1c").split(".")[0]) <= 20000:
+        if self.lang in ("python",) + CURLY and int(t.index("end-1c").split(".")[0]) <= 20000:
             self.fold_cands = fold_ranges(self.get_text(), self.lang)
         else:
             self.fold_cands = {}
@@ -6796,13 +7266,18 @@ class Explorer(tk.Frame):
         if not p or p == self.root_path:
             return
         what = "folder" if os.path.isdir(p) else "file"
-        if not messagebox.askyesno(APP, "Delete the %s '%s'?\nThis cannot be undone." % (what, os.path.basename(p)), icon="warning"):
+        if not messagebox.askyesno(APP, _A("Move the %s '%s' to the %s?", "تنقل %s '%s' إلى %s؟") % (
+                _A(what, "المجلد" if what == "folder" else "الملف"), os.path.basename(p),
+                _A("Recycle Bin", "سلة المحذوفات") if IS_WIN else _A("Trash", "سلة المحذوفات")), icon="warning"):
             return
-        try:
-            shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
-        except Exception as ex:
-            messagebox.showerror(APP, "Could not delete:\n%s" % ex)
-            return
+        if not move_to_trash(p):
+            if not messagebox.askyesno(APP, _A("It can't go to the trash. Delete it for good?", "ما ينفع ينتقل للسلة. تحذفه نهائيًا؟"), icon="warning"):
+                return
+            try:
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+            except Exception as ex:
+                messagebox.showerror(APP, "Could not delete:\n%s" % ex)
+                return
         self.app.on_path_deleted(p)
         self.refresh_dir(os.path.dirname(p))
         self.app.toast("Deleted " + os.path.basename(p), "info")
@@ -7053,6 +7528,8 @@ class RunView(tk.Frame):
 #  Log view (terminal / output / debug console) with clickable error lines
 # ----------------------------------------------------------------------------
 class LogView(tk.Frame):
+    MAX_LINES = 4000 if IS_MAC else 8000                 # drawing long logs is slow on macOS
+
     def __init__(self, master, app, name="log"):
         super().__init__(master)
         self.app, self.name = app, name
@@ -7089,6 +7566,9 @@ class LogView(tk.Frame):
         t.configure(state="normal")
         t.insert("end", visual(text) if (_NEED_BIDI[0] and _has_rtl(text)) else text, tag)
         self._scan()
+        extra = int(t.index("end").split(".")[0]) - self.MAX_LINES
+        if extra > 500:                                       # keep the newest lines only
+            t.delete("1.0", "%d.0" % (extra + 1))
         t.configure(state="disabled")
         if at_bottom:
             t.see("end")
@@ -7728,7 +8208,7 @@ class AIPanel(tk.Frame):
                      "it will be inserted at the cursor. Match the language and style of the file.]")
         if ed:
             t = ed.text
-            lang = LANG_LABEL[ed.lang]
+            lang = LANG_LABEL.get(ed.lang, "Text")
             fence = ed.lang if ed.lang != "text" else ""
             sel = ""
             if t.tag_ranges("sel"):
@@ -7768,7 +8248,7 @@ class AIPanel(tk.Frame):
         if self.gen_mode:
             self.gen_mode = False
             ed = self.app.cur
-            lang = LANG_LABEL[ed.lang] if ed else "Python"
+            lang = LANG_LABEL.get(ed.lang, "Text") if ed else "Python"
             self.send("Write %s code for this task: %s" % (lang, prompt), self.t_file.on, self.t_out.on, mode="generate")
         else:
             self.send(prompt, self.t_file.on, self.t_out.on)
@@ -7910,7 +8390,7 @@ class AIPanel(tk.Frame):
         self.send_b.set_text("Send")
         m = self.msgs[-1]
         m["content"] += ("\n\n" if m["content"] else "") + "⚠ " + msg
-        if self.app.ai.provider() == "free":
+        if self.app.ai.provider() == "free" and not (self.app.cfg.get("free_url") or "").strip():
             m["content"] += "\n\n" + tr("The free online service is not answering. Press 'Set up local AI' above: it installs a free assistant on this PC (no account) in one step.")
             self.app.toast(tr("Set up the free local assistant?"), "info", 9000, action=(tr("Set up"), self.enable_local_ai))
         doc = explain_error(self.app.last_error_text(), self.app.reply_ar())
@@ -7943,7 +8423,7 @@ class AIPanel(tk.Frame):
 class CardStrip(tk.Canvas):
     """The start cards on ONE canvas: rounded (follows the Shapes setting), one hue each in colourful mode,
     they float in one after another and lift when you point at them."""
-    H = 124
+    H = 132
 
     def __init__(self, master, app, specs, role="bg", inset=0, host=None):
         super().__init__(master, height=self.H, highlightthickness=0, bd=0)
@@ -8036,8 +8516,8 @@ class CardStrip(tk.Canvas):
                 aa_round_rect(self, x0, y0, x0 + cw, y1, R(16), fill, line=fz(mix(th["border"], col, hv)))
                 aa_round_rect(self, x0 + 16, y0 + 16, x0 + 58, y0 + 58, R(12), fz(mix(fill, col, .18 + .1 * hv)))
             draw_icon(self, icon, x0 + 37, y0 + 37, 9, fz(col), 1.7)
-            self.create_text(x0 + 16, y0 + 74, text=visual(tr(title)), anchor="w", fill=fz(th["fg"]), font=f_b)
-            self.create_text(x0 + 16, y0 + 94, text=visual(K(tr(hint))), anchor="w", fill=fz(th["muted"]), font=f_s)
+            self.create_text(x0 + 16, y0 + 72, text=visual(tr(title)), anchor="w", fill=fz(th["fg"]), font=f_b, tags="t")
+            self.create_text(x0 + 16, y0 + 90, text=visual(K(tr(hint))), anchor="w", fill=fz(th["muted"]), font=f_s)
         if warm and getattr(self, "_warm_key", None) != (wall.key, tuple(warm)):
             self._warm_key = (wall.key, tuple(warm))             # render the hover states ahead, one per idle moment
             jobs = [(w_, h_, ox_, oy_, q) for (w_, h_, ox_, oy_) in warm for q in (.5, 1.0)]
@@ -8175,6 +8655,7 @@ class WelcomePage(tk.Frame):
                     self._layout()
                 tween(("welcome", id(self)), 700, step, end, ease=ease_out_expo)
                 self.cards.play_intro()
+                self.cards2.play_intro()
             except tk.TclError:
                 pass
         self.after_idle(go)
@@ -8199,8 +8680,14 @@ class WelcomePage(tk.Frame):
             ("open", "Open File", "Ctrl+O", app.open_file, HUES["run"]),
             ("openfolder", "Open Folder", "Ctrl+Shift+O", app.open_folder, HUES["ai"])], "bg", inset=26, host=self)
         self.cards.pack(fill="x")
+        self.cards2 = CardStrip(self.inner, app, [
+            ("search", _A("X-ray", "الأشعة"), _A("Watch code run", "شف الكود يشتغل"), app.open_xray, HUES["search"]),
+            ("ai", "Legend Agent", _A("Builds it for you", "يبنيه لك"), app.open_agent, HUES["ai"]),
+            ("save", "Code Studio", _A("Picture or video", "صورة أو فيديو"), app.open_studio, HUES["gear"]),
+            ("bolt", _A("My progress", "تقدمي"), _A("Level and awards", "مستواك وإنجازاتك"), app.open_stats, HUES["files"])], "bg", inset=26)
+        self.cards2.pack(fill="x", pady=(4, 0))
         cols = tk.Frame(self.inner, bg=th["bg"])
-        cols.pack(fill="x", padx=26, pady=(28, 0))
+        cols.pack(fill="x", padx=26, pady=(18, 0))
         cols.grid_columnconfigure(0, weight=1, uniform="r")
         cols.grid_columnconfigure(1, weight=1, uniform="r")
         self._recent(cols, 0, "Recent projects", app.cfg.get("recent_folders", []), app.open_recent_folder,
@@ -8231,33 +8718,6 @@ class WelcomePage(tk.Frame):
             return
         self.ask_var.set("")
         self.app.ai_panel.ask(text, include_file=False)
-
-    def _card(self, parent, icon, title, hint, fn):
-        th, app = T(), self.app
-        card = tk.Frame(parent, bg=th["panel"], highlightthickness=1, highlightbackground=th["border"], cursor="hand2")
-        ic = tk.Canvas(card, width=40, height=40, highlightthickness=0, bd=0, bg=th["panel"], cursor="hand2")
-        round_rect(ic, 2, 2, 38, 38, 10, fill=mix(th["panel"], th["accent"], .16), outline="")
-        draw_icon(ic, icon, 20, 20, 8, th["accent"], 1.6)
-        ic.pack(anchor="w", padx=14, pady=(14, 8))
-        t1 = TLabel(card, text=title, bg=th["panel"], fg=th["fg"], font=app.ui_bold, anchor="w", cursor="hand2")
-        t1.pack(fill="x", padx=14)
-        t2 = TLabel(card, text=K(hint), bg=th["panel"], fg=th["muted"], font=app.ui_font, anchor="w", cursor="hand2")
-        t2.pack(fill="x", padx=14, pady=(2, 14))
-        parts = (card, ic, t1, t2)
-
-        def on(v):
-            for p in parts:
-                try:
-                    p.configure(bg=mix(th["panel"], th["accent"], .07) if v else th["panel"])
-                except tk.TclError:
-                    pass
-            card.configure(highlightbackground=th["accent"] if v else th["border"])
-        for p in parts:
-            p.bind("<Enter>", lambda e: on(True))
-            p.bind("<Leave>", lambda e: on(False))
-            p.bind("<Button-1>", lambda e: fn())
-            p.bind("<MouseWheel>", self._wheel)
-        return card
 
     def _recent(self, parent, col, title, items, fn, empty):
         th, app = T(), self.app
@@ -10406,15 +10866,21 @@ class EngineView:
                 items = []
             added = 0
             self.changed()
-            for it in items[:60]:
-                t = it.get("type")
+
+            def num(v, dflt):
+                try:
+                    return max(-20000.0, min(20000.0, float(v)))
+                except (TypeError, ValueError):
+                    return float(dflt)
+            for it in (items if isinstance(items, list) else [])[:60]:
+                t = it.get("type") if isinstance(it, dict) else None
                 if t not in ENGINE_TYPES:
                     continue
                 d = ENGINE_TYPES[t]
                 nid = max([x.get("id", 0) for x in self.nodes()] + [0]) + 1
-                self.nodes().append(dict(id=nid, type=t, name=str(it.get("name") or t)[:40], x=float(it.get("x", 100)), y=float(it.get("y", 100)),
-                                         w=float(it.get("w", d["w"])), h=float(it.get("h", d["h"])), color=d["color"], z=-1 if t == "Sprite" else 0,
-                                         props=dict(d["props"], **(it.get("props") or {}))))
+                self.nodes().append(dict(id=nid, type=t, name=str(it.get("name") or t)[:40], x=num(it.get("x"), 100), y=num(it.get("y"), 100),
+                                         w=max(4.0, num(it.get("w"), d["w"])), h=max(4.0, num(it.get("h"), d["h"])), color=d["color"], z=-1 if t == "Sprite" else 0,
+                                         props=dict(d["props"], **(it["props"] if isinstance(it.get("props"), dict) else {}))))
                 added += 1
             self.refresh()
             self.save()
@@ -10753,7 +11219,18 @@ class EngineView:
                 use(n, item)
                 scene["nodes"].append(n)
 
+    def flush(self):
+        """Write a change that is still waiting for its short save delay."""
+        if self._save_job:
+            try:
+                self.root.after_cancel(self._save_job)
+            except tk.TclError:
+                pass
+            self._save_job = None
+            self.save()
+
     def load(self, path):
+        self.flush()
         try:
             with open(os.path.join(path, "project.lgame"), encoding="utf-8") as f:
                 self.P = json.load(f)
@@ -10772,6 +11249,7 @@ class EngineView:
         self.root.after(50, self.fit_view)
 
     def save(self, announce=False):
+        self._save_job = None
         if not self.proj:
             return
         try:
@@ -11281,22 +11759,24 @@ class EngineView:
         if not py:
             self.app.toast(tr("Python is not installed"), "error")
             return
-        r = subprocess.run([py, "-c", "import pygame"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
-        if r.returncode != 0:
+        if getattr(self, "_pg_ok", None) != py and subprocess.run([py, "-c", "import pygame"], capture_output=True,
+                                                                  creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0).returncode != 0:
             self.log(tr("Installing pygame (one time)…"))
             self.app.pip_install("pygame", after=self.play)
             return
+        self._pg_ok = py                                  # checked once: Play starts at once after that
         self.stop()
         self.log("▶ " + tr("Playing") + " — Esc " + tr("to quit") + ", F1 " + tr("shows hitboxes"))
-        env = dict(os.environ, PYGAME_HIDE_SUPPORT_PROMPT="1", PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYGAME_HIDE_SUPPORT_PROMPT="1", PYTHONUNBUFFERED="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         try:
             self.proc = subprocess.Popen([py, os.path.join(rt, "runtime.py"), self.proj], cwd=self.proj, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, text=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+                                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", env=env, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
         except OSError as e:
             self.log(str(e), True)
             return
         self.play_b.set_enabled(False)
         self.stop_b.set_enabled(True)
+        self.app.stat_event("game")
         proc = self.proc
 
         def reader():
@@ -11335,12 +11815,20 @@ SUPA_URL = "https://nfqlvnvjyxlbcncjmnsp.supabase.co"
 SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5mcWx2bnZqeXhsYmNuY2ptbnNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMzYyMDgsImV4cCI6MjExMjgxMjIwOH0.BftsHrYLcGZHkxaV3s2FgvVTral6_3CBx0AvzOGRxbg"            # public anon key: safe in the app, the database is locked by row-level security
 CLOUD_PATH = os.path.join(HOME, ".legend_cloud.json")
 CLOUD_DIR = os.path.join(HOME, "Legend Cloud")
-CLOUD_CFG_KEYS = ("custom_themes", "daily", "theme", "accent", "font_size", "font_family", "glass", "ui_lang", "user_name", "colorful", "anim_level",
+CLOUD_CFG_KEYS = ("custom_themes", "daily", "stats", "theme", "accent", "font_size", "font_family", "glass", "ui_lang", "user_name", "colorful", "anim_level",
                   "corner", "tab_size", "line_spacing", "autosave")
 
 
 class CloudError(Exception):
     pass
+
+
+class CloudAuthError(CloudError):
+    """401: the access pass is not accepted (any more)."""
+
+
+class CloudBadRequest(CloudError):
+    """400: for the refresh call this means the saved sign-in was really revoked."""
 
 
 def merge3(base, mine, theirs):
@@ -11429,6 +11917,15 @@ class Cloud:
 
     # ---- http ----
     def _http(self, method, path, body=None, token=True, prefer=None):
+        try:
+            return self._http1(method, path, body, token, prefer)
+        except CloudAuthError:
+            if not token or not self.s.get("refresh_token"):
+                raise
+        self._fresh(force=self.s.get("access_token"))    # the pass expired early (sleep, wrong clock): get a new one and try again
+        return self._http1(method, path, body, token, prefer)
+
+    def _http1(self, method, path, body, token, prefer):
         if not self.enabled():
             raise CloudError(_A("Cloud is not set up in this build", "السحابة مو مفعلة في هذي النسخة"))
         if token:
@@ -11452,9 +11949,7 @@ class Cloud:
                 msg = j.get("msg") or j.get("message") or j.get("error_description") or j.get("error") or msg
             except ValueError:
                 pass
-            if code == 401 and token:
-                self.s.pop("access_token", None)
-            raise CloudError(str(msg)[:200])
+            raise (CloudAuthError if code == 401 else CloudBadRequest if code == 400 else CloudError)(str(msg)[:200])
         req = urllib.request.Request(SUPA_URL.rstrip("/") + path, data=data, headers=h, method=method)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -11467,18 +11962,28 @@ class Cloud:
                 msg = j.get("msg") or j.get("message") or j.get("error_description") or j.get("error") or msg
             except ValueError:
                 pass
-            if e.code == 401 and token:
-                self.s.pop("access_token", None)
-            raise CloudError(str(msg)[:200])
+            raise (CloudAuthError if e.code == 401 else CloudBadRequest if e.code == 400 else CloudError)(str(msg)[:200])
         except (urllib.error.URLError, OSError) as e:
             raise CloudError(_A("No connection to the server", "ما فيه اتصال بالسيرفر") + " (%s)" % str(e)[:60])
 
-    def _fresh(self):
+    def _fresh(self, force=None):
+        """Renew the access pass when it is about to end (or `force` = the pass the server just refused).
+        A network hiccup never signs you out: only a refusal of the refresh itself does."""
         with self.lock:
-            if not self.s.get("refresh_token") or time.time() < self.s.get("expires_at", 0) - 90:
+            if not self.s.get("refresh_token"):
+                return
+            if force is not None:
+                if self.s.get("access_token") != force:
+                    return                              # another thread already renewed it
+            elif time.time() < self.s.get("expires_at", 0) - 90:
                 return
             try:
-                r = self._http("POST", "/auth/v1/token?grant_type=refresh_token", {"refresh_token": self.s["refresh_token"]}, token=False)
+                r = self._http1("POST", "/auth/v1/token?grant_type=refresh_token", {"refresh_token": self.s["refresh_token"]}, False, None)
+            except (CloudAuthError, CloudBadRequest):
+                self.s.pop("access_token", None)
+                self.s.pop("refresh_token", None)
+                self._save()
+                return
             except CloudError:
                 return
             self._session(r)
@@ -11598,17 +12103,22 @@ class Cloud:
             got["data"] = rows[0].get("data") or {}
         os.makedirs(CLOUD_DIR, exist_ok=True)
         local = self._local_files()
+        origin, sent = self.s.get("origin") or {}, self.s.setdefault("sent", {})
         for r in self._http("GET", "/rest/v1/user_files?user_id=eq.%s&select=path,content,updated_at" % self.uid) or []:
-            rel = r["path"].replace("\\", "/")
-            if rel.startswith("/") or ".." in rel.split("/"):
+            rel = safe_rel(r["path"])
+            if rel is None:
                 continue
+            if origin.get(rel) and os.path.isfile(origin[rel]):
+                continue                                # this device already has the real file: no second copy
             ts = _iso_ts(r.get("updated_at"))
             if rel in local and (local[rel][0] == r["content"] or local[rel][1] >= ts):
                 continue
             dst = os.path.join(CLOUD_DIR, *rel.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "w", encoding="utf-8", newline="\n") as f:
-                f.write(r["content"])
+            if rel in local:
+                history_add(dst, local[rel][0])         # the version being replaced stays in File history
+            atomic_write(dst, r["content"].encode("utf-8"))
+            sent[rel] = hashlib.sha1(r["content"].encode("utf-8")).hexdigest()
             if ts:
                 try:
                     os.utime(dst, (ts, ts))
@@ -11616,6 +12126,7 @@ class Cloud:
                     pass
             got["files"] += 1
             got.setdefault("paths", []).append(dst)
+        self._save()
         return got
 
     def push(self, data, files=None, extra=None):
@@ -11623,10 +12134,20 @@ class Cloud:
         self._http("POST", "/rest/v1/user_data", {"user_id": self.uid, "data": data, "updated_at": _iso_now()},
                    prefer="resolution=merge-duplicates")
         local = self._local_files()
-        for rel, (content, mt) in (extra or {}).items():
-            local[rel] = (content, mt)
         sent = self.s.setdefault("sent", {})
-        batch = []
+        origin = self.s.setdefault("origin", {})
+        if files is None and local:                     # you deleted it here -> it goes from the account too, so it can't come back
+            for rel in [k for k in self.s.get("here") or [] if k not in local and k not in (extra or {}) and safe_rel(k)][:50]:
+                if not os.path.exists(os.path.join(CLOUD_DIR, *rel.split("/"))):
+                    self._http("DELETE", "/rest/v1/user_files?user_id=eq.%s&path=eq.%s" % (self.uid, urllib.parse.quote(rel, safe="")))
+                    sent.pop(rel, None)
+        if files is None:
+            self.s["here"] = sorted(local)
+        for rel, v in (extra or {}).items():
+            local[rel] = v[:2]
+            if len(v) > 2:
+                origin[rel] = v[2]
+        batch, marks = [], {}
         for rel, (content, mt) in local.items():
             if files is not None and rel not in files:
                 continue
@@ -11634,9 +12155,11 @@ class Cloud:
             if sent.get(rel) == h:
                 continue
             batch.append({"user_id": self.uid, "path": rel, "content": content, "updated_at": _iso_now(mt)})
-            sent[rel] = h
+            marks[rel] = h
         for i in range(0, len(batch), 40):
             self._http("POST", "/rest/v1/user_files", batch[i:i + 40], prefer="resolution=merge-duplicates")
+            for b in batch[i:i + 40]:                   # only what really arrived counts as sent
+                sent[b["path"]] = marks[b["path"]]
         self._save()
         return len(batch)
 
@@ -11834,6 +12357,7 @@ class RoomSession:
     def __init__(self, app, ed, rid, name, path, rev, content):
         self.app, self.ed, self.rid, self.name, self.path = app, ed, rid, name, path
         self.rev, self.base = rev, content
+        self._born = time.time()
         self.busy = False
         self.applying = False
         self._job = None
@@ -11845,9 +12369,24 @@ class RoomSession:
         ed.after(300, self.poll)
         ed.after(500, self.presence)
 
+    def pace(self, fast):
+        """How long to wait before the next check: instant while people type, relaxed when nothing happens.
+        A whole class in one room must not use up the server's free limit."""
+        idle = time.time() - getattr(self, "_active", self._born)
+        try:
+            shown = self.ed.winfo_ismapped() and self.app.root.state() != "iconic"
+        except tk.TclError:
+            shown = False
+        if not shown:
+            return 4000
+        if idle < 20:
+            return fast
+        return int(fast * (2.5 if self.peers else 4) if idle < 180 else 4000)
+
     def local_changed(self):
         if self.applying or not self.alive:
             return
+        self._active = time.time()
         if self._job:
             self.ed.after_cancel(self._job)
         self._job = self.ed.after(150, self.push)
@@ -11924,11 +12463,11 @@ class RoomSession:
                 lb.place_forget()
                 continue
             bar.configure(height=max(10, bb[3]))
-            bar.place(x=bb[0], y=bb[1])
+            bar.place(x=bb[0], y=bb[1], bordermode="outside")
             if now - seen[uid][1] < 2.5:                 # just moved: show who it is, above the line (or below it on the top line)
                 h = lb.winfo_reqheight()
                 y = bb[1] - h if bb[1] >= h else bb[1] + bb[3]
-                lb.place(x=bb[0] + 3, y=y)
+                lb.place(x=bb[0] + 3, y=y, bordermode="outside")
             else:
                 lb.place_forget()
         for uid in list(marks):
@@ -11978,9 +12517,10 @@ class RoomSession:
 
         def ok(r):
             if r and r["rev"] > self.rev and not self.busy:
+                self._active = time.time()
                 self._merge_in(r["content"], r["rev"])
             if self._ok():
-                self.ed.after(350, self.poll)
+                self.ed.after(self.pace(350), self.poll)
 
         def err(msg):
             if self._ok():
@@ -12013,7 +12553,7 @@ class RoomSession:
             self.peers = [p for p in peers if p["user_id"] != cloud.uid and time.time() - _iso_ts(p.get("updated_at")) < 25]
             self.paint_peers()
             if self._ok():
-                self.ed.after(700, self.presence)
+                self.ed.after(self.pace(700), self.presence)
 
         def err(msg):
             if self._ok():
@@ -12055,6 +12595,9 @@ class RoomSession:
                 cur += len(new) - len(old)
             elif cur > p:
                 cur = p + (len(new) - s - p)
+            if self.ed.get_text() != new:                     # emoji count as two characters in some Tk builds: never leave it half right
+                t.delete("1.0", "end-1c")
+                t.insert("1.0", new)
             t.mark_set("insert", "1.0 + %d chars" % max(0, cur))
             t.yview_moveto(top)
             self.ed.highlight()
@@ -12067,21 +12610,23 @@ class RoomSession:
 
 
 
-ENHANCED_NOTES = (
-    ("Simple 3D: make a '3D maze' game - your 2D level becomes a first-person world with walls, coins and an exit.",
-     "3D بسيط: سوّ لعبة 'متاهة 3D' - مرحلتك الـ 2D تصير عالم تمشي فيه بعينك، فيه جدران وعملات ومخرج."),
-    ("Animated sprites: the library has a walking hero, a spinning coin, a bouncing slime and fire - or add your own sprite sheet (+ Add node).",
-     "أشكال متحركة: في المكتبة بطل يمشي وعملة تلف وسلايم ينط ونار - أو أضف صورة إطارات من عندك (+ Add node)."),
-    ("Export app: turn your game, or any Python program, into a real .exe (Windows) or .app (Mac) that runs without Python.",
-     "صدّر كتطبيق: حوّل لعبتك أو أي برنامج بايثون لملف .exe (ويندوز) أو .app (ماك) يشتغل بدون بايثون."),
-    ("AI in the engine: describe what you want ('add 5 coins in an arc') and it builds it, or writes a behaviour script for the selected thing.",
-     "الذكاء الاصطناعي في المحرك: اكتب وش تبي ('ضف 5 عملات على شكل قوس') ويبنيه، أو يكتب سكربت للشي المحدد."),
-    ("Fixes: classrooms and room codes are switched on; synced files no longer pop open after updates (only your saved files sync now).",
-     "إصلاحات: الفصول وأكواد الغرف اشتغلت؛ والملفات المتزامنة ما عادت تنفتح بعد كل تحديث (تتزامن ملفاتك المحفوظة بس)."),
-    ("AI: the keyless free services got very limited, so it now says right away when they're busy instead of hanging. For fast, unlimited answers add a free key (Gemini / Groq / OpenRouter buttons in Settings > AI) or a local model.",
-     "الذكاء الاصطناعي: الخدمات المجانية بدون مفتاح صارت محدودة مره، فصار يقولك على طول إذا هي مزحومة بدل ما يعلّق. للسرعة وبدون حد: حط مفتاح مجاني (أزرار Gemini / Groq / OpenRouter في الإعدادات > الذكاء الاصطناعي) أو نموذج محلي."),
-    ("Rooms and classes are much faster now (edits show up in well under a second), friends' name tags fade so they never cover your code, and room options moved into a tidy 'More' menu.",
-     "الغرف والفصول صارت أسرع بكثير (التعديل يوصل بأقل من ثانية)، واسم صديقك يختفي بعد شوي عشان ما يغطي الكود، وخيارات الغرفة صارت في قائمة 'المزيد'."),
+NEWS_ID = "legendary-1"            # change it only for a BIG update: the card shows once per id, never after a small fix
+NEWS_PATH = os.path.join(HOME, ".legend_news")
+NEWS = (                               # title en, title ar, text en, text ar, what "Try it" opens
+    ("X-ray", "الأشعة", "Watch your program run step by step: bars that sort themselves, variables that change, calls inside calls.",
+     "شف برنامجك يشتغل خطوة خطوة: أعمدة ترتّب نفسها، ومتغيرات تتغير قدامك.", "open_xray"),
+    ("Legend Agent", "Legend Agent", "Describe a program. It writes the files, runs them and fixes its own mistakes.",
+     "اوصف برنامج. يكتب الملفات ويشغّلها ويصلّح أغلاطه بنفسه.", "open_agent"),
+    ("Code Studio", "Code Studio", "Turn your code into a picture or a typing video for YouTube, Shorts and TikTok.",
+     "حوّل كودك لصورة أو فيديو كتابة لليوتيوب والشورتس والتيك توك.", "open_studio"),
+    ("My progress", "تقدمي", "Levels, achievements and a map of your coding days.", "مستويات وإنجازات وخريطة لأيام برمجتك.", "open_stats"),
+    ("Errors in your language", "الأخطاء بلغتك", "The explanation shows at the end of the line, while you type.",
+     "الشرح يطلع بجنب السطر وأنت تكتب.", None),
+    ("Web pages", "صفحات الويب", "HTML, CSS and JavaScript with colours and a live preview. Press Run.",
+     "HTML و CSS و JavaScript بألوان ومعاينة مباشرة. اضغط Run.", None),
+    ("Power mode", "وضع القوة", "Sparks and a combo counter while you type.", "شرارات وعداد كومبو وأنت تكتب.", "toggle_power"),
+    ("Your work is safer", "شغلك بأمان", "Safe saving, old Arabic files open right, deleted files go to the bin, outside changes are never overwritten.",
+     "حفظ آمن، والملفات العربية القديمة تفتح صح، والمحذوف يروح للسلة، وتعديلات البرامج الثانية ما تنداس.", None),
 )
 
 
@@ -12155,7 +12700,8 @@ class AppCloudMixin:
     def _start_sequence(self, after_gate):
         new_user = not self.cfg.get("whatsnew_seen") and not self.cfg.get("tour_done") and not self.cfg.get("recent_files")
         if new_user:
-            self.cfg["whatsnew_seen"] = APP_BUILD                  # a first start shows the tour, not the news
+            self.cfg["whatsnew_seen"] = APP_BUILD
+            self._news_mark()                                      # a first start shows the tour, not the news
         self.root.after(9000, self._send_crash_reports)
         self.root.bind_all("<F6>", lambda e: (self.debug_current(), "break")[1])
         self.root.bind_all("<F9>", lambda e: (self.cur and self.cur.toggle_breakpoint(), "break")[1])
@@ -12176,45 +12722,80 @@ class AppCloudMixin:
                     self.root.after(4000, self._cloud_bg_pull)
         self._boot_anim(gate)
 
-    def _whats_new(self, force=False):
-        if not force and (int(self.cfg.get("whatsnew_seen", 0) or 0) >= APP_BUILD or os.environ.get("LEGEND_SHOTS")):
-            return
-        self.cfg["whatsnew_seen"] = APP_BUILD
+    @staticmethod
+    def _news_seen():
+        try:
+            with open(NEWS_PATH, encoding="utf-8") as f:
+                return NEWS_ID in f.read().split()
+        except OSError:
+            return False
+
+    def _news_mark(self):
+        """Remembered in its own small file, written at once: a crash or a reset of the settings can't bring the card back."""
+        self.cfg["news_seen"] = NEWS_ID
+        try:
+            with open(NEWS_PATH, "a", encoding="utf-8") as f:
+                f.write(NEWS_ID + "\n")
+        except OSError:
+            pass
         save_config(self.cfg)
+
+    def _whats_new(self, force=False):
+        """The news card: one time, on the first start after a big update. Later it is only in Help > What's New."""
+        if not force and (self._news_seen() or self.cfg.get("news_seen") == NEWS_ID or os.environ.get("LEGEND_SHOTS")):
+            return
+        if not force:
+            self._news_mark()
+        old = getattr(self, "_news_w", None)
+        try:
+            if old is not None and old.winfo_exists():
+                return
+        except tk.TclError:
+            pass
         th = self.theme
         ar = _LANG[0] == "ar"
-        anchor, just = ("e", "right") if ar else ("w", "left")
+        side, anchor, just = ("right", "e", "right") if ar else ("left", "w", "left")
         fam = self.ui_font.cget("family")
-        panel = th.get("pop", th.get("panel", th["bg"]))
-        shade = tk.Frame(self.root, bg=mix(th["bg"], "#000000", .35))
+        panel = th.get("pop", th["bg"])
+        shade = self._news_w = tk.Frame(self.root, bg=mix(th["bg"], "#000000", .35))
         shade.place(x=0, y=0, relwidth=1, relheight=1)
-        card = tk.Frame(shade, bg=panel, highlightthickness=1, highlightbackground=th.get("border", th["fg"]), padx=30, pady=24)
-        card.place(relx=.5, rely=.5, anchor="center", width=600)
+        card = tk.Frame(shade, bg=panel, highlightthickness=1, highlightbackground=th["border"], padx=26, pady=20)
+        card.place(relx=.5, rely=.5, anchor="center", width=820)
 
         def close(e=None):
             try:
                 shade.destroy()
             except tk.TclError:
                 pass
-        tk.Label(card, text=visual(_A("What's New", "وش الجديد")), font=(fam, fs(11), "bold"), bg=panel, fg=th["accent"],
-                 anchor=anchor).pack(fill="x")
-        tk.Label(card, text=visual(_A("The Big Update - final part", "التحديث الكبير - الجزء الأخير")), font=(fam, fs(24), "bold"), bg=panel, fg=th["fg"],
-                 anchor=anchor).pack(fill="x", pady=(2, 2))
-        tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(10)), bg=panel, fg=th.get("muted", th["fg"]),
-                 anchor=anchor).pack(fill="x", pady=(0, 14))
-        for en, a in ENHANCED_NOTES:
-            row = tk.Frame(card, bg=panel)
-            row.pack(fill="x", pady=4)
-            tk.Label(row, text="●", font=(fam, fs(9)), bg=panel, fg=th["accent"]).pack(side="right" if ar else "left", anchor="n", padx=(8, 8) if ar else (0, 8), pady=3)
-            tk.Label(row, text=visual(_A(en, a)), font=(fam, fs(11)), bg=panel, fg=th["fg"], wraplength=500, justify=just,
-                     anchor=anchor).pack(side="right" if ar else "left", fill="x", expand=True)
+
+        def go(name):
+            close()
+            self.root.after(80, getattr(self, name))
+        tk.Label(card, text=visual(_A("The Legendary Update", "التحديث الأسطوري")), font=(fam, fs(22), "bold"), bg=panel, fg=th["accent"], anchor=anchor).pack(fill="x")
+        tk.Label(card, text="Legend Code 3.0.%d" % APP_BUILD, font=(fam, fs(9)), bg=panel, fg=th["muted"], anchor=anchor).pack(fill="x", pady=(0, 10))
+        grid = tk.Frame(card, bg=panel)
+        grid.pack(fill="x")
+        for k in (0, 1):
+            grid.grid_columnconfigure(k, weight=1, uniform="n")
+        for i, (en, a, den, dar, fn) in enumerate(NEWS):
+            col = i % 2 if not ar else 1 - i % 2
+            f = tk.Frame(grid, bg=mix(panel, th["fg"], .045), padx=14, pady=9, cursor="hand2" if fn else "arrow")
+            f.grid(row=i // 2, column=col, sticky="nsew", padx=5, pady=5)
+            head = tk.Frame(f, bg=f["bg"])
+            head.pack(fill="x")
+            tk.Label(head, text=visual(_A(en, a)), font=(fam, fs(12), "bold"), bg=f["bg"], fg=th["fg"]).pack(side=side)
+            if fn:
+                tk.Label(head, text=visual(_A("Try it", "جربها")), font=(fam, fs(9), "bold"), bg=f["bg"], fg=th["accent"]).pack(side="left" if ar else "right")
+            tk.Label(f, text=visual(_A(den, dar)), font=(fam, fs(9)), bg=f["bg"], fg=th["muted"], wraplength=335, justify=just, anchor=anchor).pack(fill="x", pady=(2, 0))
+            if fn:
+                for wd in [f, head] + f.winfo_children() + head.winfo_children():
+                    wd.bind("<Button-1>", lambda e, fn=fn: go(fn))
         foot = tk.Frame(card, bg=panel)
-        foot.pack(fill="x", pady=(18, 0))
-        tk.Label(foot, text=visual(_A("Tested by Rayan X", "تم تجربته من ريان X")), font=(fam, fs(10), "bold"), bg=panel,
-                 fg=th.get("muted", th["fg"])).pack(side="right" if ar else "left")
-        Btn(foot, _A("Let's go", "يلا"), close, kind="primary", role="pop", height=34, padx=22).pack(side="left" if ar else "right")
+        foot.pack(fill="x", pady=(12, 0))
+        tk.Label(foot, text=visual(_A("By Hassan / MATRIX  ·  Tested by Rayan X", "حسان / MATRIX  ·  تم تجربته من ريان X")), font=(fam, fs(9)), bg=panel,
+                 fg=th["muted"]).pack(side=side)
+        Btn(foot, _A("Let's go", "يلا"), close, kind="primary", role="pop", height=34, padx=24).pack(side="left" if ar else "right")
         shade.bind("<Button-1>", lambda e: close() if e.widget is shade else None)
-        self.root.bind("<Escape>", lambda e: close(), add="+")
 
     # ---- sign-in ----
     def _entry(self, parent, bg, show=None):
@@ -12342,7 +12923,7 @@ class AppCloudMixin:
 
     # ---- sync glue ----
     def _work_files(self):
-        """Your work for the account: every open tab (saved or not) and recent files, as Work/<name> -> (text, mtime)."""
+        """Your work for the account: every open, saved file as Work/<name> -> (text, mtime, where it really lives)."""
         out, used = {}, {}
         cloud_root = os.path.abspath(CLOUD_DIR) + os.sep
 
@@ -12356,7 +12937,7 @@ class AppCloudMixin:
                 stem, ext = os.path.splitext(name)
                 name = "%s-%s%s" % (stem, hashlib.sha1((path or "").encode("utf-8")).hexdigest()[:4], ext)
             used[name.lower()] = path or name
-            out["Work/" + name] = (text, mt)
+            out["Work/" + name] = (text, mt, os.path.abspath(path))
         for e in self.editors:
             if getattr(e, "room", None) is not None or not e.path:
                 continue                    # only real, saved files: unsaved scratch tabs stay on this device
@@ -12367,16 +12948,6 @@ class AppCloudMixin:
             if not txt.strip() or len(txt) > 300_000:
                 continue
             add(os.path.basename(e.path) if e.path else e.title(), e.path, txt, time.time() if e.dirty or not e.path else os.path.getmtime(e.path) if os.path.exists(e.path) else time.time())
-        for p in []:                        # recent files are no longer uploaded (they brought back old scratch scripts)
-            if not p or not os.path.isfile(p) or any(e.path == p for e in self.editors):
-                continue
-            try:
-                if os.path.getsize(p) > 300_000:
-                    continue
-                with open(p, encoding="utf-8") as f:
-                    add(os.path.basename(p), p, f.read(), os.path.getmtime(p))
-            except (OSError, UnicodeDecodeError):
-                continue
         return out
 
     def _sync_data(self):
@@ -12386,9 +12957,24 @@ class AppCloudMixin:
         d = (got or {}).get("data") or {}
         changed_look = False
         for k, v in (d.get("cfg") or {}).items():
-            if k in CLOUD_CFG_KEYS and v is not None and self.cfg.get(k) != v:
-                self.cfg[k] = v
-                changed_look = True
+            if k not in CLOUD_CFG_KEYS or v is None or self.cfg.get(k) == v:
+                continue
+            if k in ("daily", "custom_themes", "stats"):       # things you earned or made are joined, never replaced
+                if not isinstance(v, dict):
+                    continue
+                mine = self.cfg.get(k) or {}
+                if k == "daily":
+                    best = max(int(mine.get("best", 0) or 0), int(v.get("best", 0) or 0))
+                    top = max((mine, v), key=lambda x: (str(x.get("last", "")), int(x.get("streak", 0) or 0)))
+                    self.cfg[k] = dict(top, best=best)
+                elif k == "stats":
+                    self.cfg[k] = merge_stats(mine, v)
+                else:
+                    self.cfg[k] = dict(v, **mine)
+                    register_custom_themes(self.cfg)
+                continue
+            self.cfg[k] = v
+            changed_look = True
         rem = d.get("academy") or {}
         if rem:
             loc = academy_load()
@@ -12479,7 +13065,8 @@ class AppCloudMixin:
         try:
             me = os.path.abspath(globals().get("__file__") or sys.argv[0])
             kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
-            subprocess.Popen([sys.executable, me] + sys.argv[1:], cwd=os.getcwd(), close_fds=True, **kw)
+            # the packaged app starts its own script: a path after it would be opened as a file in the editor
+            subprocess.Popen([sys.executable] if FROZEN else [sys.executable, me], cwd=os.path.dirname(me), close_fds=True, **kw)
         except Exception:
             log_crash("restart")
 
@@ -12616,8 +13203,7 @@ class AppCloudMixin:
         ed = self.cur
         if not ed:
             return
-        name = (ed.path or ed.title() or "").lower()
-        if not name.endswith((".html", ".htm", ".md", ".markdown")):
+        if ed.lang not in ("html", "md"):
             self.toast(_A("Live preview works for .html and .md files", "المعاينة المباشرة لملفات ‎.html و ‎.md"), "info", 3500)
             return
         if getattr(self, "_preview", None) is None:
@@ -12895,10 +13481,20 @@ class AppCloudMixin:
                     if not row:
                         return
                     if kind == "game":
-                        path = unpack_game(row["content"], row["title"])
-                        self.open_engine()
-                        self.root.after(400, lambda: self._engine.load(path))
-                        self.toast(_A("Game downloaded - press Play", "نزلت اللعبة - اضغط Play"), "success", 4000)
+                        scripts = game_scripts(row["content"])
+
+                        def install():
+                            try:
+                                path = unpack_game(row["content"], row["title"])
+                            except (ValueError, OSError) as e:
+                                return self.toast(str(e)[:160], "error", 5000)
+                            self.open_engine()
+                            self.root.after(400, lambda: self._engine.load(path))
+                            self.toast(_A("Game downloaded - press Play", "نزلت اللعبة - اضغط Play"), "success", 4000)
+                        if scripts and p["user_id"] != C.uid:
+                            self._confirm_scripts(row["title"], names.get(p["user_id"], "?"), scripts, install)
+                        else:
+                            install()
                     else:
                         d = json.loads(row["content"])
                         name = "★ " + row["title"]
@@ -12958,6 +13554,37 @@ class AppCloudMixin:
             w.destroy()
             then(out)
         Btn(w, ok_text, go, kind="primary", role="bg", height=32, padx=18).pack(pady=(14, 0), anchor="w" if ar else "e")
+
+    def _confirm_scripts(self, title, author, scripts, then):
+        """A community game with Python scripts runs code on this computer: show it and let the person decide."""
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("This game contains code", "اللعبة فيها كود"))
+        w.configure(bg=th["bg"], padx=22, pady=18)
+        w.geometry("720x560")
+        tk.Label(w, text=visual(_A("\"%s\" by @%s contains %d script(s)", "\"%s\" من @%s فيها %d سكربت") % (title, author, len(scripts))),
+                 font=(fam, fs(14), "bold"), bg=th["bg"], fg=th["fg"], anchor="e" if ar else "w").pack(fill="x")
+        tk.Label(w, text=visual(_A("Scripts are real programs: they can read and change files on your computer. Install it only if you trust who made it. The code is below.",
+                                   "السكربتات برامج حقيقية: تقدر تقرأ وتعدل ملفات جهازك. ثبّتها بس إذا تثق باللي سواها. الكود تحت.")),
+                 font=(fam, fs(10)), bg=th["bg"], fg=th.get("yellow", th["fg"]), wraplength=670, justify="right" if ar else "left",
+                 anchor="e" if ar else "w").pack(fill="x", pady=(4, 10))
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(side="bottom", fill="x", pady=(12, 0))
+        t = tk.Text(w, font=self.font, bg=th.get("panel", th["bg"]), fg=th["fg"], relief="flat", padx=12, pady=10, wrap="none")
+        t.pack(fill="both", expand=True)
+        t.tag_configure("h", foreground=th["accent"])
+        for name, code in scripts:
+            t.insert("end", "# ===== %s\n" % name, "h")
+            t.insert("end", code[:20000] + "\n\n")
+        t.configure(state="disabled")
+        Btn(row, _A("Cancel", "إلغاء"), w.destroy, kind="primary", role="bg", height=32, padx=18).pack(side="left" if ar else "right")
+        Btn(row, _A("I trust it - install", "أثق فيها - ثبّت"), lambda: (w.destroy(), then()), kind="outline", role="bg", height=32,
+            padx=14).pack(side="left" if ar else "right", padx=8)
+        w.bind("<Escape>", lambda e: w.destroy())
+        self._scripts_w = w
 
     def _publish_game(self):
         eng = getattr(self, "_engine", None)
@@ -13173,6 +13800,7 @@ class AppCloudMixin:
                         s["streak"] += 1
                         s["best"] = max(s["best"], s["streak"])
                         s["last"] = day
+                        self.stat_event("daily")
                         save_config(self.cfg)
                         self.cloud_push_soon(1500)
                     self.toast(_A("Solved! Streak: %d days", "حليته! السلسلة: %d يوم") % s["streak"], "success", 5000)
@@ -13219,7 +13847,7 @@ class AppCloudMixin:
 
             def work():
                 try:
-                    cp = subprocess.run([git] + args, cwd=cwd or folder or None, capture_output=True, text=True, timeout=180, creationflags=flags,
+                    cp = subprocess.run([git] + args, cwd=cwd or folder or None, capture_output=True, encoding="utf-8", errors="replace", timeout=180, creationflags=flags,
                                         env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
                     return cp.returncode, (cp.stdout + cp.stderr).strip()
                 except (OSError, subprocess.SubprocessError) as e:
@@ -13722,8 +14350,9 @@ class AppCloudMixin:
 
         def ok(res):
             mine, task = res
-            if task:
+            if task and not any(getattr(e, "task_of", None) == r["id"] and e.get_text() == task["content"] for e in self.editors):
                 ted = self.add_editor(None, task["content"], detect_lang(task["path"]))
+                ted.task_of = r["id"]
                 ted.text.edit_reset()
                 ted.dirty = False
                 ted.title = lambda: "%s · %s" % (r["name"], _A("task", "المهمة"))
@@ -13787,7 +14416,15 @@ class AppCloudMixin:
             if ids:
                 for p in C._http("GET", "/rest/v1/profiles?id=in.(%s)&select=id,username" % ",".join(ids)) or []:
                     names[p["id"]] = p["username"]
-            files = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=like.students*&select=path,content,updated_at" % r["id"]) or []
+            files = C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=like.students*&select=path,rev,updated_at" % r["id"]) or []
+            known = st.setdefault("files", {})
+            need = [f["path"] for f in files if known.get(f["path"], (None,))[0] != f["rev"]]
+            for i in range(0, len(need), 20):            # only the files that changed are downloaded again
+                q = ",".join('"%s"' % x for x in need[i:i + 20])
+                for f in C._http("GET", "/rest/v1/room_files?room_id=eq.%s&path=in.(%s)&select=path,content,rev" % (r["id"], urllib.parse.quote(q))) or []:
+                    known[f["path"]] = (f["rev"], f["content"])
+            for f in files:
+                f["content"] = known.get(f["path"], (0, ""))[1]
             return names, files
 
         def ok(res):
@@ -14532,7 +15169,1586 @@ class AppCloudMixin:
 
 
 
-class App(AppCloudMixin):
+# ----------------------------------------------------------------------------
+#  X-ray: run a Python program once, record every step, then move through it like a video
+# ----------------------------------------------------------------------------
+XRAY_STUB = r'''
+import sys, json, os, io, types
+target, out_path, limit = os.path.abspath(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+steps, total = [], 0
+
+
+class Full(BaseException):
+    pass
+
+
+class Out(io.TextIOBase):
+    def __init__(self):
+        self.parts, self.n = [], 0
+
+    def write(self, s):
+        s = str(s)
+        if self.n < 200000:
+            self.parts.append(s)
+            self.n += len(s)
+        return len(s)
+
+    def writable(self):
+        return True
+
+
+out = Out()
+
+
+def short(v, n=60):
+    try:
+        r = repr(v)
+    except Exception:
+        r = "<%s>" % type(v).__name__
+    return r if len(r) <= n else r[:n - 1] + "…"
+
+
+def num(v):
+    return type(v) in (int, float) and v == v and abs(v) < 1e15
+
+
+def show(v):
+    t = type(v)
+    if t in (list, tuple) or t.__name__ == "deque":
+        a = list(v)[:64]
+        if a and all(num(x) for x in a):
+            return ["n", a, t.__name__, len(v)]
+        if 2 <= len(a) <= 16 and all(type(r) in (list, tuple, str) and 0 < len(r) <= 24 for r in a) and not all(type(r) is str for r in a) and len({len(r) for r in a}) == 1:
+            return ["m", [[short(x, 6) for x in r] for r in a]]
+        return ["l", [short(x, 24) for x in a[:32]], t.__name__, len(v)]
+    if t in (set, frozenset):
+        return ["l", [short(x, 24) for x in list(v)[:32]], t.__name__, len(v)]
+    if t is dict or t.__name__ in ("defaultdict", "Counter", "OrderedDict"):
+        return ["d", [[short(k, 20), short(x, 34)] for k, x in list(v.items())[:24]], len(v)]
+    if hasattr(v, "__dict__") and type(v).__module__ == "__main__":
+        return ["o", t.__name__, [[k, short(x, 34)] for k, x in list(vars(v).items())[:12]]]
+    return ["s", short(v, 160), t.__name__]
+
+
+SKIP = (types.ModuleType, types.FunctionType, type, types.BuiltinFunctionType)
+
+
+def names(d):
+    r = {}
+    for k, v in list(d.items())[:60]:
+        if not k.startswith("__") and not isinstance(v, SKIP):
+            r[k] = show(v)
+    return r
+
+
+def tracer(frame, ev, arg):
+    if frame.f_code.co_filename != target:
+        return None
+    if ev in ("line", "return", "exception"):
+        global total
+        stack, f = [], frame
+        while f is not None:
+            if f.f_code.co_filename == target:
+                stack.append([f.f_code.co_name, f.f_lineno])
+            f = f.f_back
+        st = {"l": frame.f_lineno, "e": ev, "o": out.n, "s": stack[:40][::-1], "v": names(frame.f_locals)}
+        if frame.f_locals is not frame.f_globals:
+            st["g"] = names(frame.f_globals)
+        if ev == "return" and frame.f_code.co_name != "<module>":
+            st["r"] = short(arg, 80)
+        if ev == "exception":
+            st["x"] = "%s: %s" % (arg[0].__name__, short(str(arg[1]), 200).strip("'\""))
+        steps.append(st)
+        total += len(st["v"]) * 40 + 80 + sum(len(str(x)) for x in st["v"].values())
+        if len(steps) >= limit or total > 12000000:
+            raise Full()
+    return tracer
+
+
+res = {"full": False, "err": None}
+real_in = sys.stdin
+
+
+def ask(prompt=""):
+    out.write(prompt)
+    line = real_in.readline()
+    if not line:
+        raise EOFError("no more input - write one answer per line in the Input box")
+    out.write(line.rstrip("\n") + "\n")
+    return line.rstrip("\n")
+
+
+sys.path.insert(0, os.path.dirname(target))
+sys.argv = [target]
+real = sys.stdout
+sys.stdout = sys.stderr = out
+g = {"__name__": "__main__", "__file__": target}
+import builtins
+builtins.input = ask
+sys.modules["__main__"].__dict__.update(g)
+g = sys.modules["__main__"].__dict__
+mine = set(globals())
+try:
+    with open(target, encoding="utf-8-sig") as f:
+        code = compile(f.read(), target, "exec")
+    ns = {"__name__": "__main__", "__file__": target, "__builtins__": builtins}
+    sys.settrace(tracer)
+    exec(code, ns)
+except Full:
+    res["full"] = True
+except SystemExit:
+    pass
+except BaseException as e:
+    sys.settrace(None)
+    tb, ln = e.__traceback__, None
+    while tb:
+        if tb.tb_frame.f_code.co_filename == target:
+            ln = tb.tb_lineno
+        tb = tb.tb_next
+    res["err"] = [getattr(e, "lineno", None) if isinstance(e, SyntaxError) else ln, type(e).__name__ + ": " + str(e)]
+finally:
+    sys.settrace(None)
+    res.update(steps=steps, out="".join(out.parts))
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(res, f)
+'''
+
+XRAY_SAMPLES = (
+    ("Bubble sort", "ترتيب الفقاعات", '''numbers = [38, 27, 43, 3, 9, 82, 10, 55]
+
+for i in range(len(numbers)):
+    for j in range(len(numbers) - 1 - i):
+        if numbers[j] > numbers[j + 1]:
+            numbers[j], numbers[j + 1] = numbers[j + 1], numbers[j]
+
+print(numbers)
+'''),
+    ("Binary search", "البحث الثنائي", '''data = [2, 5, 8, 12, 16, 23, 38, 56, 72, 91]
+target = 23
+low, high = 0, len(data) - 1
+
+while low <= high:
+    mid = (low + high) // 2
+    if data[mid] == target:
+        print("Found at", mid)
+        break
+    elif data[mid] < target:
+        low = mid + 1
+    else:
+        high = mid - 1
+'''),
+    ("Recursion (factorial)", "الاستدعاء الذاتي", '''def factorial(n):
+    if n <= 1:
+        return 1
+    smaller = factorial(n - 1)
+    return n * smaller
+
+
+print(factorial(5))
+'''),
+    ("Quick sort", "الترتيب السريع", '''def quick(a, lo, hi):
+    if lo >= hi:
+        return
+    pivot = a[hi]
+    i = lo
+    for j in range(lo, hi):
+        if a[j] < pivot:
+            a[i], a[j] = a[j], a[i]
+            i += 1
+    a[i], a[hi] = a[hi], a[i]
+    quick(a, lo, i - 1)
+    quick(a, i + 1, hi)
+
+
+nums = [33, 10, 55, 71, 29, 3, 18]
+quick(nums, 0, len(nums) - 1)
+print(nums)
+'''),
+    ("Word count (dictionary)", "عدّ الكلمات", '''text = "the cat and the dog and the bird"
+count = {}
+
+for word in text.split():
+    count[word] = count.get(word, 0) + 1
+
+best = max(count, key=count.get)
+print(best, count[best])
+'''),
+    ("Find a path in a grid (BFS)", "أقصر طريق في شبكة", '''from collections import deque
+
+grid = [list("S.#."), list("..#."), list("#..."), list("..#E")]
+queue = deque([(0, 0, 0)])
+seen = {(0, 0)}
+
+while queue:
+    r, c, dist = queue.popleft()
+    if grid[r][c] == "E":
+        print("Steps:", dist)
+        break
+    grid[r][c] = "o"
+    for dr, dc in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+        a, b = r + dr, c + dc
+        if 0 <= a < 4 and 0 <= b < 4 and grid[a][b] != "#" and (a, b) not in seen:
+            seen.add((a, b))
+            queue.append((a, b, dist + 1))
+'''))
+
+
+def xray_run(py, code, stdin="", limit=3000, timeout=20):
+    """Run `code` under the recorder. Returns {'steps', 'out', 'full', 'err'} or raises RuntimeError."""
+    d = tempfile.mkdtemp(prefix="lc_xray_")
+    try:
+        stub, src, out = (os.path.join(d, n) for n in ("stub.py", "program.py", "out.json"))
+        for p, t in ((stub, XRAY_STUB), (src, code)):
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(t)
+        p = subprocess.Popen([py, "-X", "utf8", stub, src, out, str(limit)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             cwd=d, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=not IS_WIN)
+        try:
+            _, err = p.communicate((stdin.rstrip("\n") + "\n" if stdin.strip() else "").encode("utf-8"), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            Runner.kill_tree(p)
+            p.communicate()
+            raise RuntimeError(_A("The program took too long (it waits for something, or opens a window).",
+                                  "البرنامج طوّل (ينتظر شي، أو يفتح نافذة)."))
+        try:
+            with open(out, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            raise RuntimeError((err or b"").decode("utf-8", "replace").strip()[-300:] or "no result")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+class XRayWindow:
+    def __init__(self, app, code, title):
+        self.app, self.code, self.title = app, code, title
+        th = self.th = app.theme
+        self.res, self.i, self.playing, self.busy = None, 0, False, False
+        fam = app.ui_font.cget("family")
+        ar = _LANG[0] == "ar"
+        w = self.w = tk.Toplevel(app.root)
+        bring_front(w, app.root)
+        w.title(_A("X-ray", "الأشعة") + " · " + title)
+        w.configure(bg=th["bg"])
+        sw, sh = app.root.winfo_screenwidth(), app.root.winfo_screenheight()
+        w.geometry("%dx%d" % (min(1180, sw - 80), min(740, sh - 120)))
+        w.minsize(860, 560)
+        top = tk.Frame(w, bg=th["bg"], padx=16, pady=10)
+        top.pack(fill="x")
+        tk.Label(top, text=visual(_A("X-ray", "الأشعة")), font=(fam, fs(16), "bold"), bg=th["bg"], fg=th["accent"]).pack(side="left")
+        tk.Label(top, text=visual(_A("See what every line does to your variables", "شف وش يسوي كل سطر في متغيراتك")), font=(fam, fs(10)), bg=th["bg"],
+                 fg=th["muted"]).pack(side="left", padx=12)
+        Btn(top, _A("Examples ▾", "أمثلة ▾"), self.samples, kind="outline", role="bg", height=30, padx=12).pack(side="right")
+        self.run_b = Btn(top, _A("Record again", "سجّل من جديد"), self.record, kind="outline", role="bg", height=30, padx=12)
+        self.run_b.pack(side="right", padx=8)
+        ctl = tk.Frame(w, bg=th["bg"], padx=16, pady=10)
+        ctl.pack(side="bottom", fill="x")
+        for txt, fn in (("«", lambda: self.go(0)), ("‹", lambda: self.go(self.i - 1))):
+            Btn(ctl, txt, fn, kind="outline", role="bg", height=34, padx=12).pack(side="left", padx=(0, 6))
+        self.play_b = Btn(ctl, _A("Play", "شغّل"), self.toggle, kind="primary", role="bg", height=34, padx=20)
+        self.play_b.pack(side="left", padx=(0, 6))
+        for txt, fn in (("›", lambda: self.go(self.i + 1)), ("»", lambda: self.go(10 ** 9))):
+            Btn(ctl, txt, fn, kind="outline", role="bg", height=34, padx=12).pack(side="left", padx=(0, 6))
+        self.pos_l = tk.Label(ctl, font=(fam, fs(10)), bg=th["bg"], fg=th["muted"], width=16)
+        self.pos_l.pack(side="right")
+        self.speed = 3
+        self.sp_b = Btn(ctl, "3×", self.next_speed, kind="ghost", role="bg", height=34, padx=10, tip=_A("Speed", "السرعة"))
+        self.sp_b.pack(side="right")
+        self.bar = tk.Canvas(ctl, height=34, bg=th["bg"], highlightthickness=0, cursor="hand2")
+        self.bar.pack(side="left", fill="x", expand=True, padx=10)
+        self.bar.bind("<Button-1>", self.seek)
+        self.bar.bind("<B1-Motion>", self.seek)
+        self.bar.bind("<Configure>", lambda e: self.paint_bar())
+        body = tk.PanedWindow(w, orient="horizontal", sashwidth=6, bd=0, bg=th["bg"], sashrelief="flat")
+        body.pack(fill="both", expand=True, padx=16)
+        left = tk.Frame(body, bg=th["bg"])
+        self.t = tk.Text(left, font=app.font, bg=th["panel"], fg=th["fg"], relief="flat", wrap="none", padx=12, pady=10, width=46,
+                         cursor="arrow", spacing1=2, spacing3=2, highlightthickness=0)
+        self.t.pack(fill="both", expand=True)
+        for tag in TAGS:
+            self.t.tag_configure(tag, foreground=th[tag])
+        self.t.tag_configure("now", background=mix(th["panel"], th["accent"], .30))
+        self.t.tag_configure("bad", background=mix(th["panel"], th["red"], .35))
+        self.t.tag_configure("num", foreground=th["dim"])
+        tk.Label(left, text=visual(_A("Input (one answer per line)", "المدخلات (كل جواب بسطر)")), font=(fam, fs(9)), bg=th["bg"], fg=th["muted"],
+                 anchor="e" if ar else "w").pack(fill="x", pady=(6, 2))
+        self.inp = tk.Text(left, height=2, font=app.font, bg=th["panel"], fg=th["fg"], insertbackground=th["accent"], relief="flat", padx=10, pady=4,
+                           highlightthickness=0)
+        self.inp.pack(fill="x")
+        right = tk.Frame(body, bg=th["bg"])
+        self.say = tk.Label(right, font=(fam, fs(12), "bold"), bg=th["bg"], fg=th["fg"], anchor="e" if ar else "w", justify="right" if ar else "left")
+        self.say.pack(fill="x", padx=8, pady=(0, 6))
+        self.say.bind("<Configure>", lambda e: self.say.configure(wraplength=max(200, e.width - 10)))
+        self.out = tk.Text(right, height=5, font=app.font, bg=th["panel"], fg=th["fg"], relief="flat", padx=10, pady=6, wrap="word", highlightthickness=0)
+        self.out.pack(side="bottom", fill="x", padx=(8, 0), pady=(8, 0))
+        self.sf = ScrollFrame(right, th["bg"])
+        self.sf.pack(fill="both", expand=True, padx=(8, 0))
+        self.cv = tk.Canvas(self.sf.inner, bg=th["bg"], highlightthickness=0, height=10)
+        self.cv.pack(fill="both", expand=True)
+        self.cv.bind("<Configure>", lambda e: self.app.root.after_idle(self.paint))
+        body.add(left, minsize=300, stretch="always")
+        body.add(right, minsize=380, stretch="always")
+        for seq, fn in (("<Left>", lambda: self.go(self.i - 1)), ("<Right>", lambda: self.go(self.i + 1)), ("<space>", self.toggle)):
+            w.bind(seq, lambda e, fn=fn: fn() if e.widget is not self.inp else None)
+        w.bind("<Escape>", lambda e: w.destroy())
+        self.fill_code()
+        if re.search(r"\binput\s*\(", code):
+            self.say.configure(text=visual(_A("This program asks for input: write the answers below the code, then press Record again.",
+                                              "البرنامج يطلب مدخلات: اكتب الأجوبة تحت الكود، وبعدها اضغط سجّل من جديد.")))
+            self.inp.focus_set()
+        else:
+            self.record()
+
+    def samples(self):
+        x, y = self.app.root.winfo_pointerxy()
+        PopupMenu(self.app, [(_A(en, a), "", lambda c=c, n=_A(en, a): self.use(c, n)) for en, a, c in XRAY_SAMPLES], x, y)
+
+    def use(self, code, title):
+        self.code, self.title = code, title
+        self.w.title(_A("X-ray", "الأشعة") + " · " + title)
+        self.fill_code()
+        self.record()
+
+    def fill_code(self):
+        t = self.t
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.insert("1.0", self.code)
+        starts = line_starts(self.code)
+        for tag, lst in compute_ranges(self.code, "python").items():
+            for a, b in lst:
+                t.tag_add(tag, off2idx(starts, a), off2idx(starts, b))
+        n = self.code.count("\n") + 1
+        for k in range(n, 0, -1):
+            t.insert("%d.0" % k, "%3d  " % k, "num")
+        t.configure(state="disabled")
+        # which variables are used as positions in which list:  a[j]  ->  arrow "j" under that bar
+        self.index_of = {}
+        for a, b in re.findall(r"([A-Za-z_]\w*)\[\s*([A-Za-z_]\w*)\s*\]", self.code):
+            self.index_of.setdefault(a, set()).add(b)
+
+    def record(self):
+        if self.busy:
+            return
+        self.busy, self.playing = True, False
+        self.play_b.set_text(_A("Play", "شغّل"))
+        self.say.configure(text=visual(_A("Recording…", "يسجّل…")), fg=self.th["muted"])
+        py, code, stdin, box = find_python(self.app.cfg), self.code, self.inp.get("1.0", "end-1c"), []
+
+        def work():
+            try:
+                box.append(xray_run(py, code, stdin))
+            except Exception as e:
+                box.append(e)
+        threading.Thread(target=work, daemon=True).start()
+
+        def wait():
+            if not self.w.winfo_exists():
+                return
+            if not box:
+                self.w.after(80, wait)
+                return
+            self.busy = False
+            r = box[0]
+            if isinstance(r, Exception):
+                self.res = None
+                self.say.configure(text=visual(str(r)), fg=self.th["red"])
+                return
+            self.res, self.i = r, 0
+            if not r["steps"]:
+                ln, msg = r["err"] or (None, _A("Nothing to show", "ما فيه شي ينعرض"))
+                self.say.configure(text=visual((explain_short(msg) or msg)), fg=self.th["red"])
+                if ln:
+                    self.mark(ln, "bad")
+                return
+            self.app.stat_event("xray")
+            self.go(0)
+        wait()
+
+    def next_speed(self):
+        self.speed = {1: 3, 3: 8, 8: 20, 20: 1}[self.speed]
+        self.sp_b.set_text("%d×" % self.speed)
+
+    def toggle(self):
+        if not self.res or not self.res["steps"]:
+            return
+        self.playing = not self.playing
+        if self.playing and self.i >= len(self.res["steps"]) - 1:
+            self.go(0)
+        self.play_b.set_text(_A("Pause", "وقّف") if self.playing else _A("Play", "شغّل"))
+        if self.playing:
+            self.tick()
+
+    def tick(self):
+        if not self.playing or not self.w.winfo_exists():
+            return
+        if self.i >= len(self.res["steps"]) - 1:
+            self.playing = False
+            self.play_b.set_text(_A("Play", "شغّل"))
+            return
+        self.go(self.i + 1)
+        self.w.after(int(1000 / self.speed), self.tick)
+
+    def seek(self, e):
+        if self.res and self.res["steps"]:
+            self.go(int(round((e.x - 8) / max(1, self.bar.winfo_width() - 16) * (len(self.res["steps"]) - 1))))
+
+    def mark(self, ln, tag):
+        for x in ("now", "bad"):
+            self.t.tag_remove(x, "1.0", "end")
+        self.t.tag_add(tag, "%d.0" % ln, "%d.0" % (ln + 1))
+        self.t.see("%d.0" % ln)
+
+    def go(self, i):
+        if not self.res or not self.res["steps"]:
+            return
+        st = self.res["steps"]
+        self.i = max(0, min(len(st) - 1, i))
+        s = st[self.i]
+        self.mark(s["l"], "bad" if s.get("x") else "now")
+        self.out.configure(state="normal")
+        self.out.delete("1.0", "end")
+        self.out.insert("1.0", visual(self.res["out"][:s["o"]][-4000:]))
+        self.out.see("end")
+        self.out.configure(state="disabled")
+        self.say.configure(text=visual(self.sentence()), fg=self.th["red"] if s.get("x") else self.th["fg"])
+        self.pos_l.configure(text="%d / %d%s" % (self.i + 1, len(st), "+" if self.res["full"] else ""))
+        self.paint_bar()
+        self.paint()
+
+    def changed(self):
+        """Names whose value is different from the step before (inside the same function call)."""
+        st = self.res["steps"]
+        if self.i == 0:
+            return {}
+        a, b = st[self.i - 1], st[self.i]
+        if len(a["s"]) != len(b["s"]):
+            return {}
+        return {k: a["v"].get(k) for k, v in b["v"].items() if a["v"].get(k) != v}
+
+    def sentence(self):
+        st, i = self.res["steps"], self.i
+        s = st[i]
+        if s.get("x"):
+            return explain_short(s["x"]) or s["x"]
+        if "r" in s:
+            return _A("%s returns %s", "%s ترجّع %s") % (s["s"][-1][0], s["r"])
+        if i and len(s["s"]) > len(st[i - 1]["s"]):
+            return _A("Entering %s", "دخلنا %s") % s["s"][-1][0]
+        parts = []
+        for k, old in list(self.changed().items())[:3]:
+            v = s["v"][k]
+            if v[0] == "s":
+                parts.append(_A("%s is now %s", "%s صار %s") % (k, v[1]) + ("" if not old or old[0] != "s" else _A(" (was %s)", " (كان %s)") % old[1]))
+            else:
+                parts.append(_A("%s changed", "%s تغيّر") % k)
+        if i == len(st) - 1:
+            if self.res["err"]:
+                return explain_short(self.res["err"][1]) or self.res["err"][1]
+            parts.append(_A("the end", "النهاية") if not self.res["full"] else _A("recording stops here (%d steps)", "التسجيل يوقف هنا (%d خطوة)") % len(st))
+        return ("، " if _LANG[0] == "ar" else ", ").join(parts) or _A("Line %d is about to run", "السطر %d بيشتغل الحين") % s["l"]
+
+    def paint_bar(self):
+        c, th = self.bar, self.th
+        c.delete("all")
+        w = max(1, c.winfo_width())
+        aa_round_rect(c, 8, 14, w - 8, 20, 3, th["panel2"])
+        st = self.res["steps"] if self.res else []
+        if not st:
+            return
+        x = 8 + (w - 16) * (self.i / max(1, len(st) - 1))
+        if x > 14:
+            aa_round_rect(c, 8, 14, x, 20, 3, th["accent"])
+        c.create_oval(x - 8, 9, x + 8, 25, fill=th["accent"], outline=th["bg"], width=2)
+
+    def paint(self):
+        if not self.w.winfo_exists():
+            return
+        c, th, app = self.cv, self.th, self.app
+        c.delete("all")
+        if not self.res or not self.res["steps"]:
+            return
+        s = self.res["steps"][self.i]
+        W = max(300, c.winfo_width())
+        fam = app.ui_font.cget("family")
+        f_n, f_v = (fam, fs(10), "bold"), (app.font.cget("family"), fs(10))
+        ch = self.changed()
+        y = 6
+        if len(s["s"]) > 1:                                      # the calls we are inside of
+            x = 4
+            for k, (fn, ln) in enumerate(s["s"][-9:]):
+                label = _A("main", "البرنامج") if fn == "<module>" else fn + "()"
+                last = k == len(s["s"][-9:]) - 1
+                i = c.create_text(x + 10, y + 13, text=visual(label), anchor="w", font=(fam, fs(9), "bold"), fill=th["accent_fg"] if last else th["fg"])
+                x2 = c.bbox(i)[2] + 10
+                aa_round_rect(c, x, y, x2, y + 26, 8, th["accent"] if last else th["panel2"])
+                c.tag_raise(i)
+                x = x2 + 6
+                if x > W - 80:
+                    break
+            y += 40
+        groups = [(None, s["v"])]
+        if s.get("g"):
+            groups.append((_A("Outside the function", "برا الدالة"), s["g"]))
+        for title, vs in groups:
+            if not vs:
+                continue
+            if title:
+                c.create_text(6, y + 8, text=visual(title), anchor="w", font=(fam, fs(9), "bold"), fill=th["muted"])
+                y += 24
+            simple = [(k, v) for k, v in vs.items() if v[0] == "s"]
+            x, rowh = 4, 50
+            for k, v in simple:                                  # single values: small cards side by side
+                hot = title is None and k in ch
+                a = c.create_text(0, 0, text=k, anchor="nw", font=f_n, fill=th["accent"] if hot else th["muted"])
+                b = c.create_text(0, 0, text=visual(v[1][:42]), anchor="nw", font=(app.font.cget("family"), fs(12), "bold"), fill=th["fg"])
+                cw = max(c.bbox(a)[2] - c.bbox(a)[0], c.bbox(b)[2] - c.bbox(b)[0]) + 24
+                if x + cw > W - 6 and x > 4:
+                    x, y = 4, y + rowh + 8
+                aa_round_rect(c, x, y, x + cw, y + rowh, 10, mix(th["panel"], th["accent"], .18) if hot else th["panel"],
+                              line=th["accent"] if hot else th["border"])
+                c.coords(a, x + 12, y + 6)
+                c.coords(b, x + 12, y + 23)
+                c.tag_raise(a)
+                c.tag_raise(b)
+                x += cw + 8
+            if simple:
+                y += rowh + 14
+            for k, v in vs.items():
+                if v[0] == "s":
+                    continue
+                hot = title is None and k in ch
+                y = self.paint_box(k, v, hot, ch.get(k) if hot else None, vs, y, W, f_n, f_v)
+        c.configure(height=max(y + 10, self.sf.canvas.winfo_height() - 4))
+
+    def paint_box(self, k, v, hot, old, vs, y, W, f_n, f_v):
+        c, th = self.cv, self.th
+        kind = v[0]
+        size = v[3] if kind in ("n", "l") else v[2] if kind == "d" else None
+        head = c.create_text(16, y + 16, text="%s   %s" % (k, "dict" if kind == "d" else "list" if kind == "m" else v[1] if kind == "o" else v[2])
+                             + ("  ·  %d" % size if size is not None else ""), anchor="w", font=f_n, fill=th["accent"] if hot else th["muted"])
+        y0, top = y, y + 34
+        if kind == "n":                                          # numbers: bars that move as the program sorts them
+            a = v[1]
+            n, H = len(a), 104
+            gap = 6 if n <= 20 else 2
+            bw = min(58, (W - 40 - gap * (n - 1)) / max(1, n))
+            lo, hi = min(0, min(a)), max(0, max(a))
+            span = (hi - lo) or 1
+            oldv = old[1] if old and old[0] == "n" else None
+            marks = {}
+            for name in self.index_of.get(k, ()):
+                p = vs.get(name)
+                if p and p[0] == "s" and p[2] == "int":
+                    ix = int(p[1])
+                    if -n <= ix < n:
+                        marks.setdefault(ix % n, []).append(name)
+            base = top + 16 + H * hi / span
+            for i, num_ in enumerate(a):
+                x = 18 + i * (bw + gap)
+                h = H * abs(num_) / span
+                moved = oldv is not None and (i >= len(oldv) or oldv[i] != num_)
+                col = th["green"] if moved else th["accent"] if i in marks else mix(th["panel"], th["accent"], .45)
+                y1, y2 = (base - h, base) if num_ >= 0 else (base, base + h)
+                if y2 - y1 < 3:
+                    y1 = y2 - 3
+                aa_round_rect(c, x, y1, x + bw, y2, min(5, bw / 3), col)
+                if bw >= 20:
+                    txt = ("%g" % num_) if isinstance(num_, float) else str(num_)
+                    c.create_text(x + bw / 2, y1 - 8, text=txt if len(txt) <= bw / 6 + 1 else txt[:int(bw / 6)] + "…", font=f_v, fill=th["fg"])
+                if i in marks:
+                    c.create_text(x + bw / 2, top + 16 + H + 12, text="▲", font=("TkDefaultFont", fs(7)), fill=th["accent"])
+                    c.create_text(x + bw / 2, top + 16 + H + 26, text=",".join(sorted(marks[i])), font=f_n, fill=th["accent"])
+            y = top + 16 + H + 40
+        elif kind == "m":
+            rows = v[1]
+            cw = min(46, (W - 40) / max(1, len(rows[0])))
+            o = old[1] if old and old[0] == "m" else None
+            for r, row in enumerate(rows):
+                for q, x_ in enumerate(row):
+                    diff = o is not None and (r >= len(o) or q >= len(o[r]) or o[r][q] != x_)
+                    x = 18 + q * cw
+                    yy = top + r * 28
+                    t = x_.strip("'\"")
+                    c.create_rectangle(x, yy, x + cw - 3, yy + 25, outline="", fill=th["green"] if diff else mix(th["panel"], th["fg"], .25 if t == "#" else .07))
+                    c.create_text(x + cw / 2 - 1, yy + 13, text=t, font=f_v, fill=th["bg"] if diff else th["fg"])
+            y = top + len(rows) * 28 + 12
+        elif kind == "l":
+            x, yy = 18, top
+            for i, item in enumerate(v[1]):
+                t = c.create_text(x + 9, yy + 13, text=visual(item), anchor="w", font=f_v, fill=th["fg"])
+                x2 = c.bbox(t)[2] + 9
+                if x2 > W - 18 and x > 18:
+                    c.move(t, 18 - x, 32)
+                    x, yy = 18, yy + 32
+                    x2 = c.bbox(t)[2] + 9
+                aa_round_rect(c, x, yy, x2, yy + 26, 7, th["panel2"])
+                c.tag_raise(t)
+                x = x2 + 6
+            if not v[1]:
+                c.create_text(18, yy + 12, text=visual(_A("empty", "فاضي")), anchor="w", font=f_v, fill=th["dim"])
+            y = yy + 40
+        else:                                                    # dictionaries and your own objects: name -> value rows
+            pairs = v[1] if kind == "d" else v[2]
+            o = dict(map(tuple, old[1] if kind == "d" else old[2])) if old and old[0] == kind else None
+            for i, (kk, vv) in enumerate(pairs):
+                yy = top + i * 24
+                diff = o is not None and o.get(kk) != vv
+                c.create_text(22, yy + 10, text=visual(kk), anchor="w", font=f_v, fill=th["st"])
+                c.create_text(W * .36, yy + 10, text="→", font=f_v, fill=th["dim"])
+                c.create_text(W * .36 + 16, yy + 10, text=visual(vv), anchor="w", font=f_v, fill=th["green"] if diff else th["fg"])
+            if not pairs:
+                c.create_text(18, top + 10, text=visual(_A("empty", "فاضي")), anchor="w", font=f_v, fill=th["dim"])
+            y = top + max(1, len(pairs)) * 24 + 10
+        r = aa_round_rect(c, 4, y0, W - 6, y, 12, th["panel"], line=th["accent"] if hot else th["border"], tag="box%d" % int(y0))
+        c.tag_lower("box%d" % int(y0))
+        return y + 12
+
+
+def explain_short(msg):
+    """One plain sentence for an error, in the interface language ('' when it isn't a known one)."""
+    ar = _LANG[0] == "ar"
+    txt = explain_error(msg, ar, 1)
+    if not txt:
+        return ""
+    return txt.split("\n")[0].lstrip("• ").strip()
+
+
+# ----------------------------------------------------------------------------
+#  Legend Agent: describe a program -> it writes the files, runs them, reads the error and fixes it
+# ----------------------------------------------------------------------------
+AGENT_SYSTEM = """You are Legend Agent, a careful programmer inside Legend Code. You create small, complete, working projects.
+Reply in EXACTLY this format and nothing else:
+PLAN: one short sentence about what you made or fixed (in %s)
+FILE: relative/path.ext
+```
+the complete file content
+```
+(repeat FILE for every file you create or change; always give the whole file, never a part)
+RUN: the file to start (main.py or index.html)
+Rules: Python 3 with the standard library unless the user asks for more (pygame is allowed for games), or HTML/CSS/JS in one index.html for web pages.
+No placeholders, no TODO. Handle wrong input without crashing. Never delete files, never touch anything outside the project folder."""
+AGENT_FILE = re.compile(r"^[#*\s]*FILE:\s*[`*]*([^\n`*]+?)[`*]*[ \t]*\n+(`{3,})[^\n]*\n(.*?)\n?^\2[ \t]*$", re.S | re.M)
+
+
+def agent_parse(text):
+    """{'plan', 'files': {path: code}, 'run'} from the model's answer. Unsafe paths are dropped."""
+    if "</think>" in text:
+        text = text.split("</think>")[-1]
+    files = {}
+    for m in AGENT_FILE.finditer(text):
+        rel = safe_rel(m.group(1).strip())
+        if rel and not rel.startswith("."):
+            files[rel] = m.group(3).rstrip("\n") + "\n"
+    plan = re.search(r"^[#*\s]*PLAN:\s*\**\s*(.+)$", text, re.M)
+    run = re.search(r"^[#*\s]*RUN:\s*[`*]*([^\n`*]+)", text, re.M)
+    run = safe_rel(run.group(1).strip().split(" ")[-1]) if run else None
+    if not run or run not in files:
+        run = run if run and not files else next((f for f in ("main.py", "index.html") if f in files), next((f for f in files if f.endswith((".py", ".html"))), run))
+    return {"plan": plan.group(1).strip() if plan else "", "files": files, "run": run}
+
+
+def agent_try(py, folder, run, timeout=8):
+    """Start the program for a few seconds. Returns ('ok'|'alive'|'input'|'module'|'error', text)."""
+    fd, log = tempfile.mkstemp(prefix="lc_agent_")
+    os.close(fd)
+    try:
+        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", PYGAME_HIDE_SUPPORT_PROMPT="1")
+        with open(log, "wb") as f:
+            p = subprocess.Popen([py, os.path.join(folder, *run.split("/"))], cwd=folder, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                                 env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=not IS_WIN)
+            end, alive = time.time() + timeout, True
+            while time.time() < end:
+                if p.poll() is not None:
+                    alive = False
+                    break
+                if os.path.getsize(log) > 3_000_000:            # prints without end
+                    break
+                time.sleep(0.05)
+            if alive:
+                Runner.kill_tree(p)
+                p.wait(timeout=5)
+        with open(log, "rb") as f:
+            f.seek(max(0, os.path.getsize(log) - 6000))
+            text = f.read().decode("utf-8", "replace").strip()
+        if alive:
+            return ("error", text) if "Traceback" in text else ("alive", text)
+        if p.returncode == 0:
+            return "ok", text
+        if "EOFError" in text:                                  # it asked the user something: that is fine
+            return "input", text
+        m = re.search(r"No module named '([\w]+)", text)
+        return ("module", m.group(1)) if m else ("error", text or "exit code %d" % p.returncode)
+    finally:
+        try:
+            os.remove(log)
+        except OSError:
+            pass
+
+
+class AgentWindow:
+    ROUNDS = 3
+
+    def __init__(self, app):
+        self.app = app
+        th = self.th = app.theme
+        fam = app.ui_font.cget("family")
+        ar = self.ar = _LANG[0] == "ar"
+        self.folder, self.files, self.run, self.round, self.busy, self.saved, self.rid = None, {}, None, 0, False, {}, None
+        w = self.w = tk.Toplevel(app.root)
+        bring_front(w, app.root)
+        w.title("Legend Agent")
+        w.configure(bg=th["bg"], padx=20, pady=16)
+        w.geometry("780x700")
+        w.minsize(620, 520)
+        side = "e" if ar else "w"
+        tk.Label(w, text="✦ Legend Agent", font=(fam, fs(18), "bold"), bg=th["bg"], fg=th["accent"], anchor=side).pack(fill="x")
+        tk.Label(w, text=visual(_A("Describe a program. The agent writes it, runs it, and fixes its own mistakes until it works.",
+                                   "اوصف البرنامج اللي تبيه. الوكيل يكتبه ويشغله ويصلّح أغلاطه لين يشتغل.")),
+                 font=(fam, fs(10)), bg=th["bg"], fg=th["muted"], anchor=side, wraplength=720).pack(fill="x", pady=(2, 10))
+        self.inp = tk.Text(w, height=3, font=(fam, fs(12)), bg=th["panel"], fg=th["fg"], insertbackground=th["accent"], relief="flat", padx=12, pady=8,
+                           wrap="word", highlightthickness=1, highlightbackground=th["border"], highlightcolor=th["accent"])
+        self.inp.pack(fill="x")
+        ideas = tk.Frame(w, bg=th["bg"])
+        ideas.pack(fill="x", pady=(8, 0))
+        for en, a in (("A calculator with a window", "آلة حاسبة بنافذة"), ("A quiz game about Saudi cities", "لعبة أسئلة عن مدن السعودية"),
+                      ("A to-do web page that remembers tasks", "صفحة مهام تحفظ المهام")):
+            Btn(ideas, _A(en, a), lambda t=_A(en, a): (self.inp.delete("1.0", "end"), self.inp.insert("1.0", t)), kind="ghost", role="bg", height=28,
+                padx=10).pack(side="right" if ar else "left", padx=(0, 6))
+        row = tk.Frame(w, bg=th["bg"])
+        row.pack(fill="x", pady=10)
+        self.go_b = Btn(row, _A("Write it", "اكتبه"), self.start, kind="primary", role="bg", height=36, padx=22)
+        self.go_b.pack(side="left" if ar else "right")
+        self.where = tk.Label(row, font=(fam, fs(9)), bg=th["bg"], fg=th["muted"], anchor=side)
+        self.where.pack(side="right" if ar else "left", fill="x", expand=True)
+        self.use_open = False
+        self.where_b = Btn(row, "", self.flip, kind="outline", role="bg", height=30, padx=10)
+        self.where_b.pack(side="right" if ar else "left")
+        foot = tk.Frame(w, bg=th["bg"])
+        foot.pack(side="bottom", fill="x", pady=(10, 0))
+        self.foot = foot
+        self.log = tk.Text(w, font=(fam, fs(11)), bg=th["panel"], fg=th["fg"], relief="flat", padx=14, pady=12, wrap="word", cursor="arrow",
+                           spacing1=3, spacing3=3, highlightthickness=0)
+        self.log.pack(fill="both", expand=True)
+        for tag, col in (("ok", th["green"]), ("bad", th["red"]), ("dim", th["muted"]), ("acc", th["accent"])):
+            self.log.tag_configure(tag, foreground=col)
+        self.log.tag_configure("r", justify="right")
+        self.log.tag_configure("code", font=app.font, foreground=th["muted"])
+        self.log.configure(state="disabled")
+        self.paint_where()
+        if app.ai.provider() == "free" and not (app.cfg.get("free_url") or "").strip():     # say it before the wait, not after
+            self.say(_A("The built-in free AI has a small limit shared by everyone, so it is often busy. For the Agent, add your own free key (two minutes).",
+                        "الذكاء المجاني المدمج حدّه صغير ومشترك بين الكل، وكثير يكون مزحوم. للوكيل حط مفتاحك المجاني (دقيقتين)."), "dim")
+            self.buttons((_A("Add a free key", "حط مفتاح مجاني"), lambda: app.open_settings("AI"), "outline"))
+        self.inp.bind("<Return>", lambda e: None if e.state & 1 else (self.start(), "break")[1])
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.bind("<Escape>", lambda e: self.close())
+        w.after(200, self.inp.focus_set)
+
+    def close(self):
+        if self.rid is not None:
+            self.app.ai_cancel(self.rid)
+        self.w.destroy()
+
+    def say(self, text, tag="", code=False):
+        if not self.w.winfo_exists():
+            return
+        t = self.log
+        t.configure(state="normal")
+        t.insert("end", (text if code else visual(text)) + "\n", ("code",) if code else (tag,) + (("r",) if self.ar else ()))
+        t.see("end")
+        t.configure(state="disabled")
+
+    def flip(self):
+        if not (self.app.cfg.get("folder") and os.path.isdir(self.app.cfg["folder"])):
+            self.app.open_folder()
+            if not self.app.cfg.get("folder"):
+                return
+            self.use_open = True
+        else:
+            self.use_open = not self.use_open
+        self.paint_where()
+
+    def paint_where(self):
+        self.where_b.set_text(_A("In my open folder", "في المجلد المفتوح") if self.use_open else _A("In a new folder", "في مجلد جديد"))
+        self.where.configure(text="   " + (shorten_path(self.app.cfg["folder"], 60) if self.use_open else shorten_path(self.base(), 60)))
+
+    @staticmethod
+    def base():
+        docs = os.path.join(HOME, "Documents")
+        return os.path.join(docs if os.path.isdir(docs) else HOME, "Legend Projects")
+
+    def buttons(self, *specs):
+        for c in self.foot.winfo_children():
+            c.destroy()
+        for k, (txt, fn, kind) in enumerate(specs):
+            Btn(self.foot, txt, fn, kind=kind, role="bg", height=34, padx=16).pack(side="left" if self.ar else "right", padx=(0, 8) if self.ar else (8, 0))
+
+    def project_text(self, limit=26000):
+        """The files the model may change, newest first, as text for the prompt."""
+        out, used = [], 0
+        if not self.folder or not os.path.isdir(self.folder):
+            return ""
+        names = []
+        for root, dirs, fns in os.walk(self.folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", "venv", "build", "dist")]
+            names += [os.path.join(root, f) for f in fns if os.path.splitext(f)[1].lower() in (".py", ".html", ".css", ".js", ".json", ".txt", ".md", ".cpp", ".c", ".h")]
+            if len(names) > 300:
+                break
+        for p in sorted(names, key=lambda p: -os.path.getmtime(p)):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    t = f.read(limit)
+            except (OSError, UnicodeDecodeError):
+                continue
+            if used + len(t) > limit:
+                continue
+            used += len(t)
+            out.append("FILE: %s\n```\n%s\n```" % (os.path.relpath(p, self.folder).replace("\\", "/"), t))
+        return "\n".join(out)
+
+    def start(self):
+        want = self.inp.get("1.0", "end").strip()
+        if not want or self.busy:
+            return
+        self.want, self.round = want, 0
+        if self.use_open:
+            self.folder = self.app.cfg["folder"]
+        elif self.folder is None or not self.files:
+            self.folder = None                                   # picked when the first files arrive
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+        self.say(want, "acc")
+        have = self.project_text()
+        self.ask(("The project so far:\n%s\n\n" % have if have else "") + "Request: " + want)
+
+    def ask(self, prompt):
+        self.busy = True
+        self.go_b.set_text(_A("Working…", "يشتغل…"))
+        self.buttons((_A("Stop", "وقّف"), self.stop, "outline"))
+        self.say(_A("Writing the code…", "يكتب الكود…"), "dim")
+        buf = []
+
+        def done():
+            self.rid = None
+            if self.w.winfo_exists():
+                self.got("".join(buf))
+
+        def error(m):
+            self.rid = None
+            if self.w.winfo_exists():
+                self.idle()
+                self.say("⚠ " + m, "bad")
+                self.buttons((_A("AI settings", "إعدادات الذكاء الاصطناعي"), lambda: self.app.open_settings("AI"), "primary"),
+                             (_A("Try again", "جرب مرة ثانية"), self.start, "outline"))
+        lang = {"ar": "Arabic", "es": "Spanish", "fr": "French"}.get(_LANG[0], "English")
+        self.rid = self.app.ai_request(AGENT_SYSTEM % lang, [{"role": "user", "content": prompt}], on_delta=buf.append, on_done=done, on_error=error,
+                                       max_tokens=8000)
+
+    def stop(self):
+        if self.rid is not None:
+            self.app.ai_cancel(self.rid)
+            self.rid = None
+        self.idle()
+        self.say(_A("Stopped.", "توقف."), "dim")
+
+    def idle(self):
+        self.busy = False
+        if self.w.winfo_exists():
+            self.go_b.set_text(_A("Change it", "عدّل عليه") if self.files else _A("Write it", "اكتبه"))
+            self.buttons()
+
+    def got(self, text):
+        r = agent_parse(text)
+        if not r["files"]:
+            self.idle()
+            self.say(_A("The AI's answer had no files in it. Try again, or say it in a simpler way.",
+                        "جواب الذكاء الاصطناعي ما فيه ملفات. جرب مرة ثانية، أو قلها بشكل أبسط."), "bad")
+            self.say(text.strip()[:600], code=True)
+            self.buttons((_A("Try again", "جرب مرة ثانية"), self.start, "primary"))
+            return
+        self.new = r
+        self.run = r["run"] or self.run
+        if r["plan"]:
+            self.say(r["plan"])
+        for rel, code in r["files"].items():
+            old = self.current(rel)
+            n = code.count("\n")
+            self.say("  %s  %s" % (rel, _A("(new, %d lines)", "(جديد، %d سطر)") % n if old is None else _A("(changed)", "(تعدّل)") if old != code else _A("(same)", "(نفسه)")), "acc")
+        if self.round == 0:                                      # the first time you decide; after that it repairs only its own project
+            self.busy = False
+            self.go_b.set_text(_A("Write it", "اكتبه"))
+            self.say(_A("Look at the code if you like. When you press Save and run, the files are written and the program starts on this computer.",
+                        "شف الكود إذا تبي. إذا ضغطت احفظ وشغّل، تنكتب الملفات ويشتغل البرنامج على جهازك."), "dim")
+            self.buttons((_A("Save and run", "احفظ وشغّل"), self.apply, "primary"), (_A("See the code", "شف الكود"), self.show_code, "outline"),
+                         (_A("Cancel", "إلغاء"), lambda: (self.idle(), self.say(_A("Nothing was written.", "ما انكتب شي."), "dim")), "ghost"))
+        else:
+            self.apply()
+
+    def current(self, rel):
+        if not self.folder:
+            return None
+        try:
+            with open(os.path.join(self.folder, *rel.split("/")), encoding="utf-8") as f:
+                return f.read()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def show_code(self):
+        import difflib
+        th = self.th
+        w = tk.Toplevel(self.w)
+        bring_front(w, self.w)
+        w.title(_A("The code", "الكود"))
+        w.configure(bg=th["bg"], padx=12, pady=12)
+        w.geometry("860x620")
+        t = tk.Text(w, font=self.app.font, bg=th["panel"], fg=th["fg"], relief="flat", padx=12, pady=10, wrap="none")
+        t.pack(fill="both", expand=True)
+        t.tag_configure("h", foreground=th["accent"], font=self.app.ui_bold)
+        t.tag_configure("add", background=mix(th["panel"], th["green"], .22))
+        t.tag_configure("rem", background=mix(th["panel"], th["red"], .22))
+        for rel, code in self.new["files"].items():
+            t.insert("end", rel + "\n", "h")
+            old = self.current(rel)
+            if old is None:
+                t.insert("end", code + "\n")
+            else:
+                for l in list(difflib.unified_diff(old.splitlines(), code.splitlines(), n=2, lineterm=""))[2:]:
+                    t.insert("end", l + "\n", "add" if l[:1] == "+" else "rem" if l[:1] == "-" else "")
+                t.insert("end", "\n")
+        t.configure(state="disabled")
+        w.bind("<Escape>", lambda e: w.destroy())
+
+    def apply(self):
+        self.busy = True
+        try:
+            if not self.folder:
+                words = re.findall(r"[^\W_]+", self.want)[:4]
+                base = os.path.join(self.base(), " ".join(words)[:40] or "Project")
+                path, i = base, 2
+                while os.path.exists(path):
+                    path, i = "%s %d" % (base, i), i + 1
+                os.makedirs(path)
+                self.folder = path
+                self.where.configure(text="   " + shorten_path(path, 60))
+            for rel, code in self.new["files"].items():
+                p = os.path.join(self.folder, *rel.split("/"))
+                old = self.current(rel)
+                self.saved.setdefault(p, old)                    # for Undo
+                if old is not None:
+                    history_add(p, old)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                atomic_write(p, code.encode("utf-8"))
+                self.files[rel] = code
+        except OSError as e:
+            self.idle()
+            self.say(str(e), "bad")
+            return
+        self.app._watch_disk()
+        self.app.stat_event("agent")
+        self.test()
+
+    def test(self):
+        run = self.run
+        self.busy = True
+        if not run:
+            return self.finish(True)
+        if run.endswith((".html", ".htm")):
+            self.say(_A("Opened in your browser.", "انفتحت في المتصفح."), "ok")
+            webbrowser.open("file://" + urllib.parse.quote(os.path.join(self.folder, *run.split("/")).replace("\\", "/")))
+            return self.finish(True)
+        if not run.endswith(".py"):
+            return self.finish(True)
+        self.say(_A("Running %s…", "يشغّل %s…") % run, "dim")
+        self.buttons()
+        box, py = [], find_python(self.app.cfg)
+        threading.Thread(target=lambda: box.append(self.safe_try(py, run)), daemon=True).start()
+
+        def wait():
+            if not self.w.winfo_exists():
+                return
+            if not box:
+                self.w.after(120, wait)
+                return
+            self.result(*box[0])
+        wait()
+
+    def safe_try(self, py, run):
+        try:
+            return agent_try(py, self.folder, run)
+        except Exception as e:
+            return "error", str(e)
+
+    def result(self, kind, text):
+        if kind in ("ok", "alive", "input"):
+            self.say({"ok": _A("It ran without errors.", "اشتغل بدون أخطاء."), "alive": _A("It started and keeps running.", "اشتغل ومكمّل."),
+                      "input": _A("It works and waits for your input.", "يشتغل وينتظر منك تكتب.")}[kind], "ok")
+            if kind == "ok" and text:
+                self.say(text[-700:], code=True)
+            return self.finish(True)
+        if kind == "module":
+            pkg = {"cv2": "opencv-python", "PIL": "pillow", "sklearn": "scikit-learn", "yaml": "pyyaml"}.get(text, text)
+            self.idle()
+            self.say(_A("It needs the package '%s', which isn't installed.", "يحتاج مكتبة '%s' وهي مو مثبتة.") % pkg, "bad")
+            self.buttons((_A("Install %s and continue", "ثبّت %s وكمّل") % pkg, lambda: self.app.pip_install(pkg, after=lambda: self.w.winfo_exists() and self.test()), "primary"),
+                         (_A("Undo everything", "تراجع عن كل شي"), self.undo, "ghost"))
+            return
+        self.say(explain_short(text) or _A("It stopped with an error:", "وقف بخطأ:"), "bad")
+        self.say(text[-500:], code=True)
+        if self.round >= self.ROUNDS:
+            self.say(_A("I tried %d times and it still fails. The files are saved - open them and look at the error, or describe the problem.",
+                        "حاولت %d مرات وما زبط. الملفات محفوظة - افتحها وشف الخطأ، أو اوصف لي المشكلة.") % self.ROUNDS, "bad")
+            return self.finish(False)
+        self.round += 1
+        self.say(_A("Fixing it (try %d of %d)…", "يصلّحه (محاولة %d من %d)…") % (self.round, self.ROUNDS), "acc")
+        self.ask("Request: %s\n\nThe project:\n%s\n\nRunning %s failed with:\n```\n%s\n```\nFix it. Give the complete changed files."
+                 % (self.want, self.project_text(), self.run, text[-3000:]))
+
+    def finish(self, good):
+        self.idle()
+        if good:
+            self.say(_A("Done. Want something different? Write it above and press Change it.", "خلصت. تبي تغيّر شي؟ اكتبه فوق واضغط عدّل عليه."), "dim")
+            self.app.stat_event("agent_done")
+            self.use_open, self.app.cfg["folder"] = True, self.folder
+            self.paint_where()
+        self.buttons((_A("Open in the editor", "افتحه في المحرر"), self.open_all, "primary"), (_A("Undo everything", "تراجع عن كل شي"), self.undo, "ghost"))
+
+    def open_all(self):
+        self.app.open_recent_folder(self.folder)
+        for rel in sorted(self.files, key=lambda r: r == self.run):
+            self.app.open_file(os.path.join(self.folder, *rel.split("/")))
+        self.close()
+
+    def undo(self):
+        """Every file goes back to how it was before the agent touched it; files it created go to the trash."""
+        for p, old in self.saved.items():
+            try:
+                if old is None:
+                    if os.path.exists(p):
+                        move_to_trash(p)
+                else:
+                    atomic_write(p, old.encode("utf-8"))
+            except OSError:
+                pass
+        self.saved, self.files = {}, {}
+        self.app._watch_disk()
+        self.say(_A("Undone: your files are as they were.", "تراجعت: ملفاتك رجعت مثل ما كانت."), "dim")
+        self.buttons()
+
+
+# ----------------------------------------------------------------------------
+#  Code Studio: a picture or a typing video of your code, made in the browser (nothing is uploaded)
+# ----------------------------------------------------------------------------
+STUDIO_HTML = r"""<!doctype html><html lang="__LANG__" dir="__DIR__"><head><meta charset="utf-8"><title>Legend Code Studio</title><style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 "Segoe UI",system-ui,Tahoma,sans-serif;background:#0f1218;color:#ece7da;display:flex;min-height:100vh}
+aside{width:300px;padding:22px;background:#161a22;display:flex;flex-direction:column;gap:14px;overflow:auto;height:100vh;position:sticky;top:0}
+main{flex:1;display:grid;place-items:center;padding:28px;min-width:0}canvas{max-width:100%;max-height:calc(100vh - 56px);border-radius:14px;box-shadow:0 20px 60px #0009}
+h1{font-size:19px;margin:0;color:#f2b84b}label{display:grid;gap:5px;color:#a9a493;font-size:13px}select,input[type=text]{background:#0f1218;color:#ece7da;border:1px solid #2b3141;border-radius:9px;padding:8px 10px;font:inherit}
+input[type=range]{accent-color:#f2b84b}button{border:0;border-radius:11px;padding:12px;font:600 15px inherit;font-family:inherit;cursor:pointer;background:#f2b84b;color:#15120a}button.b{background:#262c39;color:#ece7da}button:disabled{opacity:.5}
+.sw{display:flex;flex-wrap:wrap;gap:8px}.sw i{width:34px;height:34px;border-radius:10px;cursor:pointer;border:2px solid transparent}.sw i.on{border-color:#fff}.row{display:flex;gap:8px;align-items:center;color:#a9a493;font-size:13px}
+#msg{min-height:22px;color:#7ee081;font-size:13px}@media(max-width:800px){body{flex-direction:column}aside{width:100%;height:auto;position:static}}</style></head><body>
+<aside><h1>Code Studio</h1>
+<label><span data-t="shape"></span><select id="ratio"><option value="auto" data-t="fit"></option><option value="16:9">16:9 · YouTube</option><option value="9:16">9:16 · Shorts / TikTok</option><option value="1:1">1:1 · Instagram</option></select></label>
+<label><span data-t="bg"></span><div class="sw" id="sw"></div></label>
+<label><span data-t="title"></span><input type="text" id="title"></label>
+<label><span data-t="size"></span><input type="range" id="size" min="14" max="44" value="24"></label>
+<label><span data-t="pad"></span><input type="range" id="pad" min="20" max="160" value="72"></label>
+<label class="row"><input type="checkbox" id="nums" checked><span data-t="nums"></span></label>
+<label class="row"><input type="checkbox" id="mark" checked><span data-t="mark"></span></label>
+<button id="png" data-t="png"></button><button id="copy" class="b" data-t="copy"></button>
+<label><span data-t="speed"></span><input type="range" id="speed" min="8" max="90" value="32"></label>
+<button id="play" class="b" data-t="play"></button><button id="vid" data-t="vid"></button><div id="msg"></div></aside>
+<main><canvas id="c"></canvas></main><script>
+const D=__DATA__,T=__TEXT__;document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t]);
+const $=i=>document.getElementById(i),cv=$("c"),x=cv.getContext("2d");
+const BG=[["#f2b84b","#e5533d"],["#7f5af0","#2cb1ff"],["#0ea5a4","#1e3a8a"],["#ff6b9a","#7c3aed"],["#111827","#374151"],["#d9f99d","#16a34a"],["#f8fafc","#cbd5e1"],[D.accent,D.bg]];let bg=0;
+BG.forEach((g,i)=>{const e=document.createElement("i");e.style.background=`linear-gradient(135deg,${g[0]},${g[1]})`;if(!i)e.className="on";e.onclick=()=>{bg=i;[...$("sw").children].forEach((q,k)=>q.className=k==i?"on":"");draw()};$("sw").append(e)});
+$("title").value=D.title;const total=D.lines.reduce((n,l)=>n+l.reduce((a,p)=>a+[...p[0]].length,0)+1,0);
+function rr(a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
+function draw(upto=1e9,caret=false){const fs=+$("size").value,pad=+$("pad").value,lh=fs*1.6,nums=$("nums").checked,F=`${fs}px "Cascadia Code","JetBrains Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace`;
+x.font=F;const cw=x.measureText("0").width,gut=nums?cw*(String(D.lines.length).length+2):0;let mw=260;D.lines.forEach(l=>mw=Math.max(mw,x.measureText(l.map(p=>p[0]).join("")).width));
+const bar=fs*2.1,ip=fs*1.3;let bw=mw+gut+ip*2,bh=D.lines.length*lh+bar+ip*1.5;let W,H,k=1;const r=$("ratio").value;
+if(r=="auto"){W=bw+pad*2;H=bh+pad*2}else{const[a,b]=r.split(":").map(Number);const base=1080;[W,H]=a>=b?[base*a/b,base]:[base,base*b/a];const minW=(W-pad*2);k=Math.min(minW/bw,2.2);}
+W=Math.round(W/2)*2;H=Math.round(H/2)*2;if(cv.width!=W||cv.height!=H){cv.width=W;cv.height=H}
+const g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,BG[bg][0]);g.addColorStop(1,BG[bg][1]);x.setTransform(1,0,0,1,0,0);x.fillStyle=g;x.fillRect(0,0,W,H);
+// where the typing is
+let left=upto,cl=0,cc=0;for(let i=0;i<D.lines.length;i++){const n=D.lines[i].reduce((a,p)=>a+[...p[0]].length,0);cl=i;if(left<=n){cc=left;break}left-=n+1;cc=n}
+let vis=bh;if(r!="auto")vis=Math.min(bh,(H-pad*2)/k);const room=vis-bar-ip*1.5;let sc=0;if(D.lines.length*lh>room){sc=upto>=1e9?0:Math.max(0,Math.min(D.lines.length*lh-room,(cl+1)*lh-room*.7))}
+x.translate((W-bw*k)/2,(H-vis*k)/2);x.scale(k,k);x.shadowColor="#0008";x.shadowBlur=50;x.shadowOffsetY=22;x.fillStyle=D.bg;rr(0,0,bw,vis,fs*.7);x.fill();x.shadowColor="transparent";x.shadowBlur=0;x.shadowOffsetY=0;
+["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{x.fillStyle=c;x.beginPath();x.arc(ip+i*fs*.95,bar*.52,fs*.27,0,7);x.fill()});
+x.fillStyle=D.muted;x.font=`${fs*.72}px "Segoe UI",system-ui,Tahoma,sans-serif`;x.textAlign="center";x.textBaseline="middle";x.fillText($("title").value,bw/2,bar*.54);
+x.save();x.beginPath();x.rect(0,bar,bw,vis-bar);x.clip();x.textAlign="left";x.direction="ltr";x.textBaseline="alphabetic";x.font=F;let seen=0;
+for(let i=0;i<D.lines.length;i++){const y=bar+ip*.4+i*lh+fs-sc;if(seen>upto)break;if(nums){x.fillStyle=D.dim;x.textAlign="right";x.fillText(i+1,ip+gut-cw*1.4,y);x.textAlign="left"}
+let px=ip+gut;for(const[t,c]of D.lines[i]){const ch=[...t],m=Math.min(ch.length,Math.max(0,upto-seen));if(m>0){const s=ch.slice(0,m).join("");x.fillStyle=c;x.fillText(s,px,y);px+=x.measureText(s).width}seen+=ch.length}
+if(caret&&i==cl){x.fillStyle=D.accent;x.fillRect(px+1,y-fs*.95,Math.max(2,fs*.1),fs*1.2)}seen++}
+x.restore();x.setTransform(1,0,0,1,0,0);if($("mark").checked){const s=Math.max(15,W*.0135);x.font=`600 ${s}px "Segoe UI",system-ui,sans-serif`;x.textAlign="center";x.fillStyle="#ffffffcc";x.shadowColor="#0006";x.shadowBlur=6;x.fillText("made with Legend Code",W/2,H-Math.max(16,pad*.32));x.shadowBlur=0;x.shadowColor="transparent"}}
+const save=(b,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};const msg=t=>$("msg").textContent=t;
+const name=()=>(($("title").value||"code").replace(/[\\/:*?"<>|]/g,"_"));
+["ratio","title","size","pad","nums","mark"].forEach(i=>$(i).oninput=()=>draw());
+$("png").onclick=()=>{draw();cv.toBlob(b=>{save(b,name()+".png");msg(T.saved)})};
+$("copy").onclick=()=>{draw();cv.toBlob(async b=>{try{await navigator.clipboard.write([new ClipboardItem({"image/png":b})]);msg(T.copied)}catch(e){save(b,name()+".png");msg(T.saved)}})};
+let busy=false;function type(done){busy=true;$("vid").disabled=$("play").disabled=true;const t0=performance.now(),cps=+$("speed").value;(function f(t){const n=Math.max(0,(t-t0)/1000-.4)*cps;draw(Math.min(n,total),Math.floor(t/450)%2==0||n<total);
+if(n<total+cps*1.6)requestAnimationFrame(f);else{draw();busy=false;$("vid").disabled=$("play").disabled=false;done&&done()}})(t0)}
+$("play").onclick=()=>busy||type();
+$("vid").onclick=()=>{if(busy)return;if(!window.MediaRecorder||!cv.captureStream)return msg(T.novid);draw(0);const kinds=["video/mp4;codecs=avc1.640033","video/mp4","video/webm;codecs=vp9","video/webm"],k=kinds.find(q=>MediaRecorder.isTypeSupported(q));
+const rec=new MediaRecorder(cv.captureStream(60),{mimeType:k,videoBitsPerSecond:14e6}),parts=[];rec.ondataavailable=e=>e.data.size&&parts.push(e.data);rec.onstop=()=>{save(new Blob(parts,{type:k}),name()+(k.includes("mp4")?".mp4":".webm"));msg(T.saved)};msg(T.rec);rec.start(250);type(()=>setTimeout(()=>rec.stop(),150))};
+document.fonts.ready.then(()=>draw());draw();</script></body></html>"""
+
+
+def studio_lines(code, lang, th):
+    """[[(text, colour), ...], ...] for the studio page."""
+    code = code.expandtabs(4).rstrip("\n")
+    cols = [th["fg"]] * len(code)
+    for tag, lst in compute_ranges(code, lang).items():
+        for a, b in lst:
+            for k in range(a, min(b, len(cols))):
+                cols[k] = th[tag]
+    out, line = [], []
+    for ch, col in zip(code, cols):
+        if ch == "\n":
+            out.append(line)
+            line = []
+        elif line and line[-1][1] == col:
+            line[-1][0] += ch
+        else:
+            line.append([ch, col])
+    return out + [line]
+
+
+def studio_page(code, lang, title, th):
+    data = dict(lines=studio_lines(code, lang, th), title=title, bg=th["bg"], fg=th["fg"], muted=th["muted"], dim=th["dim"], accent=th["accent"])
+    text = dict(shape=_A("Size", "المقاس"), fit=_A("Fits the code", "على قد الكود"), bg=_A("Background", "الخلفية"), title=_A("Title", "العنوان"),
+                size=_A("Text size", "حجم الخط"), pad=_A("Space around", "المسافة حول الكود"), nums=_A("Line numbers", "أرقام الأسطر"),
+                mark=_A("Show “made with Legend Code”", "اكتب \"made with Legend Code\""), png=_A("Save picture (PNG)", "احفظ صورة (PNG)"),
+                copy=_A("Copy picture", "انسخ الصورة"), speed=_A("Typing speed", "سرعة الكتابة"), play=_A("Preview typing", "جرب الكتابة"),
+                vid=_A("Record video", "سجّل فيديو"), saved=_A("Saved in your Downloads", "انحفظت في التنزيلات"), copied=_A("Copied - paste it anywhere", "انسخت - الصقها وين ما تبي"),
+                rec=_A("Recording… keep this tab open", "يسجّل… خل التبويب مفتوح"), novid=_A("This browser can't record. Use Chrome or Edge.", "المتصفح هذا ما يسجّل. استخدم Chrome أو Edge."))
+    js = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", " ").replace("\u2029", " ")
+    ar = _LANG[0] == "ar"
+    return STUDIO_HTML.replace("__LANG__", _LANG[0]).replace("__DIR__", "rtl" if ar else "ltr").replace("__TEXT__", js(text)).replace("__DATA__", js(data))
+
+
+# ----------------------------------------------------------------------------
+#  Your numbers: days, levels, achievements (kept on this device, and in your account when you sign in)
+# ----------------------------------------------------------------------------
+ACHIEVEMENTS = (                                     # id, English, Arabic, hint en, hint ar, done(totals)
+    ("first_run", "Hello, world", "أول تشغيل", "Run a program", "شغّل برنامج", lambda t: t["runs"] >= 1),
+    ("runs100", "Test pilot", "طيار تجارب", "100 successful runs", "100 تشغيل ناجح", lambda t: t["runs"] >= 100),
+    ("hour", "Warmed up", "سخّنت", "One hour of coding", "ساعة برمجة", lambda t: t["secs"] >= 3600),
+    ("day", "Full day", "يوم كامل", "24 hours of coding", "24 ساعة برمجة", lambda t: t["secs"] >= 86400),
+    ("streak3", "Three in a row", "ثلاثة أيام ورا بعض", "Code 3 days in a row", "برمج 3 أيام ورا بعض", lambda t: t["streak"] >= 3),
+    ("streak7", "A whole week", "أسبوع كامل", "Code 7 days in a row", "برمج 7 أيام ورا بعض", lambda t: t["streak"] >= 7),
+    ("streak30", "Unstoppable", "ما يوقفك شي", "Code 30 days in a row", "برمج 30 يوم ورا بعض", lambda t: t["streak"] >= 30),
+    ("night", "Night owl", "سهران", "Code after midnight", "برمج بعد 12 بالليل", lambda t: t.get("night", 0) >= 1),
+    ("poly", "Three languages", "ثلاث لغات", "Use 3 languages", "استخدم 3 لغات", lambda t: len([1 for v in t["langs"].values() if v >= 60]) >= 3),
+    ("fixer", "Bug hunter", "صياد أخطاء", "Fix a failing program 10 times", "صلّح برنامج خربان 10 مرات", lambda t: t.get("fixed", 0) >= 10),
+    ("xray", "X-ray vision", "نظر خارق", "Look inside a program with X-ray", "افحص برنامج بالأشعة", lambda t: t.get("xray", 0) >= 1),
+    ("agent", "Team leader", "قائد الفريق", "Finish a project with the Agent", "خلّص مشروع مع الوكيل", lambda t: t.get("agent_done", 0) >= 1),
+    ("studio", "Director", "مخرج", "Make a picture or video of your code", "سوّ صورة أو فيديو لكودك", lambda t: t.get("studio", 0) >= 1),
+    ("combo100", "On fire", "مولّع", "A 100 combo in Power mode", "كومبو 100 في وضع القوة", lambda t: t.get("combo", 0) >= 100),
+    ("daily5", "Problem solver", "حلّال المشاكل", "Solve 5 daily challenges", "حل 5 تحديات يومية", lambda t: t.get("daily", 0) >= 5),
+    ("maker", "Game maker", "صانع ألعاب", "Play a game you made", "العب لعبة سويتها", lambda t: t.get("game", 0) >= 1))
+
+
+def merge_stats(a, b):
+    """Join the numbers of two devices: the larger value of every day and counter, every achievement."""
+    out = {"days": {}, "n": {}, "ach": {}, "langs": {}}
+    for part in ("days", "n", "langs", "ach"):
+        x, y = (d.get(part) if isinstance(d, dict) and isinstance(d.get(part), dict) else {} for d in (a, b))
+        for k in set(x) | set(y):
+            u, v = x.get(k), y.get(k)
+            if part == "days":
+                u, v = u if isinstance(u, dict) else {}, v if isinstance(v, dict) else {}
+                out[part][k] = {q: max(int(u.get(q, 0) or 0), int(v.get(q, 0) or 0)) for q in set(u) | set(v)}
+            elif part == "ach":
+                out[part][k] = min(str(z) for z in (u, v) if z)
+            else:
+                out[part][k] = max(int(u or 0), int(v or 0))
+    return out
+
+
+def stat_totals(st, today=None):
+    days = st.get("days") or {}
+    t = dict(st.get("n") or {})
+    t["secs"] = sum(int(d.get("s", 0) or 0) for d in days.values())
+    t["runs"] = sum(int(d.get("r", 0) or 0) for d in days.values())
+    t["langs"] = st.get("langs") or {}
+    active = {k for k, d in days.items() if d.get("s", 0) >= 30 or d.get("r")}
+    base = time.mktime(time.strptime(today or daily_today(), "%Y-%m-%d")) + 43200
+    key = lambda i: time.strftime("%Y-%m-%d", time.localtime(base - i * 86400))
+    n = i = 0 if key(0) in active else 1
+    n = 0
+    while key(i) in active:
+        n, i = n + 1, i + 1
+    t["streak"] = n
+    t["xp"] = t["secs"] // 30 + t["runs"] * 5 + int(t.get("daily", 0)) * 60 + len(st.get("ach") or {}) * 50
+    lvl = 1
+    while t["xp"] >= 60 * lvl * (lvl + 1):
+        lvl += 1
+    t["level"] = lvl
+    lo, hi = 60 * (lvl - 1) * lvl, 60 * lvl * (lvl + 1)
+    t["frac"] = (t["xp"] - lo) / float(hi - lo)
+    t["next"] = hi - t["xp"]
+    return t
+
+
+class AppProMixin:
+    """X-ray, Agent, Code Studio, statistics, power mode, minimap, rename and go to definition."""
+
+    # ---- X-ray / Agent / Studio ----
+    def open_xray(self):
+        ed = self.cur if not self.home_visible else None
+        if ed and ed.lang == "python" and ed.get_text().strip():
+            self._xray = XRayWindow(self, ed.get_text(), ed.title())
+        else:
+            en, a, code = XRAY_SAMPLES[0]
+            self._xray = XRayWindow(self, code, _A(en, a))
+
+    def open_agent(self):
+        w = getattr(self, "_agent", None)
+        if w is not None and w.w.winfo_exists():
+            w.w.deiconify()
+            w.w.lift()
+            return
+        self._agent = AgentWindow(self)
+
+    def open_studio(self):
+        ed = self.cur if not self.home_visible else None
+        if ed is None or not ed.get_text().strip():
+            code, lang, title = XRAY_SAMPLES[0][2], "python", "sort.py"
+        else:
+            t = ed.text
+            code = t.get("sel.first linestart", "sel.last lineend") if t.tag_ranges("sel") else ed.get_text()
+            lang, title = ed.lang, ed.title()
+            pad = min((len(l) - len(l.lstrip()) for l in code.split("\n") if l.strip()), default=0)
+            code = "\n".join(l[pad:] for l in code.split("\n"))
+        n = code.count("\n") + 1
+        if n > 120:
+            code = "\n".join(code.split("\n")[:120])
+            self.toast(_A("Only the first 120 lines are used. Select a part to choose which.", "بس أول 120 سطر. حدد جزء من الكود عشان تختار."), "info", 5000)
+        d = os.path.join(HOME, ".legend_studio")
+        try:
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, "studio.html")
+            atomic_write(p, studio_page(code, lang, title, self.theme).encode("utf-8"))
+        except OSError as e:
+            return self.toast(str(e)[:120], "error")
+        webbrowser.open("file://" + urllib.parse.quote(p.replace("\\", "/")) if not IS_WIN else "file:///" + urllib.parse.quote(p.replace("\\", "/"), safe="/:"))
+        self.stat_event("studio")
+        self.toast(_A("Code Studio opened in your browser", "انفتح Code Studio في المتصفح"), "success", 3500)
+
+    # ---- statistics ----
+    def _st(self):
+        st = self.cfg.get("stats")
+        if not isinstance(st, dict):
+            st = self.cfg["stats"] = {}
+        for k in ("days", "n", "ach", "langs"):
+            if not isinstance(st.get(k), dict):
+                st[k] = {}
+        return st
+
+    def stat_event(self, name, n=1):
+        """Count something ('xray', 'game', ...). 'combo' keeps the highest value."""
+        c = self._st()["n"]
+        c[name] = max(int(c.get(name, 0) or 0), n) if name == "combo" else int(c.get(name, 0) or 0) + n
+        self._check_ach()
+
+    def stat_day(self, key, n):
+        d = self._st()["days"].setdefault(daily_today(), {})
+        d[key] = int(d.get(key, 0) or 0) + n
+
+    def stat_run(self, ok):
+        if ok:
+            self.stat_day("r", 1)
+            if getattr(self, "_last_failed", False):
+                self._st()["n"]["fixed"] = int(self._st()["n"].get("fixed", 0) or 0) + 1
+        self._last_failed = not ok
+        self._check_ach()
+
+    def _stat_tick(self):
+        """Every six seconds: six seconds of coding time if you typed since the last look."""
+        ed = self.cur
+        sig = (id(ed), ed.rev) if ed and not self.home_visible else None
+        old, self._stat_sig = getattr(self, "_stat_sig", None), sig
+        if sig and old and sig[0] == old[0] and sig != old:
+            self.stat_day("s", 6)
+            st = self._st()
+            st["langs"][ed.lang] = int(st["langs"].get(ed.lang, 0) or 0) + 6
+            if time.localtime().tm_hour < 4:
+                st["n"]["night"] = int(st["n"].get("night", 0) or 0) + 1
+            if len(st["days"]) > 420:
+                for k in sorted(st["days"])[:-400]:
+                    st["days"].pop(k)
+            self._check_ach()
+
+    def _check_ach(self):
+        st = self._st()
+        t = stat_totals(st)
+        new = [x for x in ACHIEVEMENTS if x[0] not in st["ach"] and x[5](t)]
+        for x in new:
+            st["ach"][x[0]] = daily_today()
+        if len(new) > 2:                                          # several at once (first start of this version): one message
+            self.toast("🏆 " + _A("%d new achievements", "%d إنجازات جديدة") % len(new), "success", 6000, action=(_A("See all", "شفها كلها"), self.open_stats))
+        else:
+            for aid, en, a, hen, har, test in new:
+                self.toast("🏆 " + _A(en, a) + "  ·  " + _A(hen, har), "success", 6000, action=(_A("See all", "شفها كلها"), self.open_stats))
+
+    def open_stats(self):
+        th = self.theme
+        fam = self.ui_font.cget("family")
+        old = getattr(self, "_stats_w", None)
+        try:
+            if old and old.winfo_exists():
+                old.destroy()
+        except tk.TclError:
+            pass
+        st = self._st()
+        t = stat_totals(st)
+        w = self._stats_w = tk.Toplevel(self.root)
+        bring_front(w, self.root)
+        w.title(_A("My progress", "تقدمي"))
+        w.configure(bg=th["bg"])
+        w.geometry("860x700")
+        w.resizable(False, True)
+        sf = ScrollFrame(w, th["bg"])
+        sf.pack(fill="both", expand=True)
+        c = tk.Canvas(sf.inner, bg=th["bg"], highlightthickness=0, width=840, height=940)
+        c.pack()
+        name = (self.cfg.get("user_name") or "").strip() or _A("My progress", "تقدمي")
+        cx, cy, r = 92, 92, 52                                     # level ring
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=th["panel2"], width=11)
+        if t["frac"] > 0.005:
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=90, extent=-359.9 * min(1, t["frac"]), style="arc", outline=th["accent"], width=11)
+        c.create_text(cx, cy - 6, text=str(t["level"]), font=(fam, fs(28), "bold"), fill=th["fg"])
+        c.create_text(cx, cy + 22, text=visual(_A("level", "مستوى")), font=(fam, fs(9)), fill=th["muted"])
+        c.create_text(172, 66, text=visual(name), anchor="w", font=(fam, fs(22), "bold"), fill=th["fg"])
+        c.create_text(172, 98, text=visual(_A("%d points  ·  %d to level %d", "%d نقطة  ·  باقي %d للمستوى %d") % (t["xp"], t["next"], t["level"] + 1)), anchor="w",
+                      font=(fam, fs(11)), fill=th["muted"])
+        h, m = divmod(t["secs"] // 60, 60)
+        facts = ((_A("%dh %dm", "%dس %dد") % (h, m), _A("coding", "برمجة")), (str(t["runs"]), _A("runs that worked", "تشغيل ناجح")),
+                 (str(t["streak"]), _A("days in a row", "يوم ورا بعض")), ("%d/%d" % (len(st["ach"]), len(ACHIEVEMENTS)), _A("achievements", "إنجاز")))
+        for i, (v, label) in enumerate(facts):
+            x = 28 + i * 200
+            aa_round_rect(c, x, 172, x + 186, 246, 14, th["panel"], line=th["border"])
+            c.create_text(x + 18, 198, text=visual(v), anchor="w", font=(fam, fs(17), "bold"), fill=th["fg"])
+            c.create_text(x + 18, 226, text=visual(label), anchor="w", font=(fam, fs(9)), fill=th["muted"])
+        y = 276                                                   # one square per day, the last 26 weeks
+        c.create_text(28, y, text=visual(_A("Your last six months", "آخر ستة شهور")), anchor="w", font=(fam, fs(12), "bold"), fill=th["fg"])
+        now = time.time()
+        wd = (time.localtime(now).tm_wday + 1) % 7                  # Sunday first
+        tip = c.create_text(812, y, text="", anchor="e", font=(fam, fs(9)), fill=th["muted"])
+        for k in range(26 * 7):
+            back = (25 - k // 7) * 7 + wd - k % 7
+            if back < 0:
+                continue
+            day = time.strftime("%Y-%m-%d", time.localtime(now - back * 86400))
+            d = st["days"].get(day) or {}
+            mins = int(d.get("s", 0) or 0) / 60.0 + int(d.get("r", 0) or 0)
+            q = 0 if mins <= 0 else .28 if mins < 10 else .5 if mins < 30 else .75 if mins < 90 else 1.0
+            x0, y0 = 28 + (k // 7) * 30, y + 20 + (k % 7) * 18
+            i = c.create_rectangle(x0, y0, x0 + 26, y0 + 14, outline="", fill=mix(th["panel2"], th["accent"], q))
+            c.tag_bind(i, "<Enter>", lambda e, day=day, d=d: c.itemconfigure(tip, text=visual("%s  ·  %s  ·  %s" % (
+                day, _A("%d min", "%d دقيقة") % (int(d.get("s", 0) or 0) // 60), _A("%d runs", "%d تشغيل") % int(d.get("r", 0) or 0)))))
+        y = 440
+        langs = sorted(((v, k) for k, v in st["langs"].items() if v >= 30), reverse=True)[:5]
+        if langs:
+            c.create_text(28, y, text=visual(_A("Languages", "اللغات")), anchor="w", font=(fam, fs(12), "bold"), fill=th["fg"])
+            tot = float(sum(v for v, _ in langs))
+            x = 28.0
+            cols = (th["accent"], ACCENTS["blue"], ACCENTS["green"], ACCENTS["violet"], ACCENTS["rose"])
+            for (v, k), col in zip(langs, cols):
+                c.create_rectangle(x, y + 18, x + 784 * v / tot, y + 30, fill=col, outline="")
+                x += 784 * v / tot
+            x = 28
+            for (v, k), col in zip(langs, cols):
+                c.create_oval(x, y + 42, x + 10, y + 52, fill=col, outline="")
+                i = c.create_text(x + 16, y + 47, text="%s %d%%" % (LANG_LABEL.get(k, k), round(100 * v / tot)), anchor="w", font=(fam, fs(9)), fill=th["fg"])
+                x = c.bbox(i)[2] + 20
+            y += 84
+        c.create_text(28, y, text=visual(_A("Achievements", "الإنجازات")), anchor="w", font=(fam, fs(12), "bold"), fill=th["fg"])
+        for i, (aid, en, a, hen, har, _) in enumerate(ACHIEVEMENTS):
+            got = aid in st["ach"]
+            x, yy = 28 + (i % 4) * 200, y + 22 + (i // 4) * 76
+            aa_round_rect(c, x, yy, x + 186, yy + 68, 12, mix(th["panel"], th["accent"], .14) if got else th["panel"], line=th["accent"] if got else th["border"])
+            c.create_text(x + 14, yy + 18, text=visual(_A(en, a)), anchor="w", font=(fam, fs(10), "bold"), fill=th["fg"] if got else th["muted"])
+            c.create_text(x + 14, yy + 31, text=visual(_A(hen, har)), anchor="nw", font=(fam, fs(8)), fill=th["muted"], width=160)
+        c.configure(height=y + 22 + ((len(ACHIEVEMENTS) + 3) // 4) * 76 + 20)
+        w.bind("<Escape>", lambda e: w.destroy())
+
+    # ---- power mode: sparks and a combo counter while you type ----
+    def toggle_power(self):
+        on = self.cfg["power_mode"] = not self.cfg.get("power_mode")
+        save_config(self.cfg)
+        self.toast(_A("Power mode is on - type!", "وضع القوة شغال - اكتب!") if on else _A("Power mode is off", "وضع القوة طافي"), "success" if on else "info", 2500)
+
+    def power_hit(self, ed):
+        t = ed.text
+        pw = ed.__dict__.setdefault("_pw", {"combo": 0, "last": 0.0, "free": [], "live": [], "job": None, "lab": None})
+        now = time.time()
+        pw["combo"] = pw["combo"] + 1 if now - pw["last"] < 3 else 1
+        pw["last"] = now
+        if pw["combo"] in (25, 50) or (pw["combo"] >= 100 and pw["combo"] % 100 == 0):
+            self.stat_event("combo", pw["combo"])
+        try:
+            bb = t.bbox("insert")
+        except tk.TclError:
+            return
+        if not bb:
+            return
+        n = pw["combo"]
+        cols = (ACCENTS["amber"], ACCENTS["orange"], ACCENTS["rose"], ACCENTS["violet"], ACCENTS["cyan"], ACCENTS["green"])
+        for _ in range(3 + min(5, n // 25)):
+            if pw["free"]:
+                f = pw["free"].pop()
+            elif len(pw["live"]) < 36:
+                f = tk.Frame(t, width=4, height=4)
+            else:
+                break
+            sz = random.choice((3, 4, 5))
+            f.configure(bg=random.choice(cols), width=sz, height=sz)
+            pw["live"].append([f, float(bb[0]), bb[1] + bb[3] * .6, random.uniform(-4.2, 4.2), random.uniform(-6.5, -2), random.randint(14, 26)])
+        if n >= 5:
+            if pw["lab"] is None:
+                pw["lab"] = tk.Label(t, bd=0)
+            col = cols[min(len(cols) - 1, n // 40)]
+            pw["lab"].configure(text="%d×" % n, bg=self.theme["bg"], fg=col, font=(self.ui_font.cget("family"), fs(min(34, 14 + n // 8)), "bold"))
+            pw["lab"].place(relx=1.0, x=-18, y=10, anchor="ne")
+        if pw["job"] is None:
+            pw["job"] = t.after(16, lambda: self._power_step(ed))
+
+    def _power_step(self, ed):
+        pw = ed._pw
+        try:
+            for p in pw["live"][:]:
+                p[1], p[2], p[4], p[5] = p[1] + p[3], p[2] + p[4], p[4] + .55, p[5] - 1
+                if p[5] <= 0:
+                    p[0].place_forget()
+                    pw["free"].append(p[0])
+                    pw["live"].remove(p)
+                else:
+                    p[0].place(x=int(p[1]), y=int(p[2]), bordermode="outside")
+            gone = time.time() - pw["last"] > 3
+            if gone and pw["lab"] is not None:
+                pw["lab"].place_forget()
+            pw["job"] = ed.text.after(16 if pw["live"] else 400, lambda: self._power_step(ed)) if (pw["live"] or not gone) else None
+        except tk.TclError:
+            pw["job"] = None
+
+    # ---- go to definition / rename ----
+    def _word_at(self, ed, index="insert"):
+        t = ed.text
+        ln, col = map(int, t.index(index).split("."))
+        line = t.get("%d.0" % ln, "%d.end" % ln)
+        for m in re.finditer(r"[A-Za-z_]\w*", line):
+            if m.start() <= col <= m.end():
+                return m.group(), ln, m.start()
+        return None, ln, col
+
+    def goto_definition(self, ed=None, index="insert"):
+        ed = ed or self.cur
+        if not ed or self.home_visible:
+            return
+        word, ln, _ = self._word_at(ed, index)
+        if not word:
+            return
+
+        def look(src, lang):
+            for name, kind, line in find_symbols(src, lang):
+                if name.split(".")[-1] == word:
+                    return line
+            return None
+        line = look(ed.get_text(), ed.lang)
+        if line and line != ln:
+            return ed.goto(line)
+        if not line and ed.lang == "python":                       # a variable: the first line that gives it a value
+            m = re.search(r"^[ \t]*(?:(?:for|with)\b[^\n]*?\b)?%s\b[ \t]*(?:=(?!=)|,|\bin\b|:[^\n=]*=)" % re.escape(word), ed.get_text(), re.M)
+            if m:
+                line = ed.get_text().count("\n", 0, m.start()) + 1
+                if line != ln:
+                    return ed.goto(line)
+        for other in self.editors:
+            if other is not ed and other.lang == ed.lang:
+                got = look(other.get_text(), other.lang)
+                if got:
+                    self.switch_to(other)
+                    return other.goto(got)
+        root = self.cfg.get("folder") or (os.path.dirname(ed.path) if ed.path else "")
+        exts, n = (".py",) if ed.lang == "python" else (".h", ".hpp", ".cpp", ".cc", ".c"), 0
+        if root and os.path.isdir(root):
+            for dp, dns, fns in os.walk(root):
+                dns[:] = [d for d in dns if d not in Explorer.SKIP and not d.startswith(".")]
+                for fn in fns:
+                    if not fn.endswith(exts):
+                        continue
+                    n += 1
+                    if n > 400:
+                        break
+                    p = os.path.join(dp, fn)
+                    try:
+                        if os.path.getsize(p) > 400_000:
+                            continue
+                        with open(p, encoding="utf-8") as f:
+                            src = f.read()
+                    except (OSError, UnicodeDecodeError):
+                        continue
+                    got = look(src, ed.lang) if word in src else None
+                    if got:
+                        other = self.open_file(p)
+                        return other and other.goto(got)
+                if n > 400:
+                    break
+        self.toast(_A("No definition of '%s' in your files", "ما لقيت تعريف '%s' في ملفاتك") % word, "info", 2500)
+
+    def rename_symbol(self):
+        ed = self.cur
+        if not ed or self.home_visible:
+            return
+        word, _, _ = self._word_at(ed)
+        if not word or (ed.lang == "python" and word in keyword.kwlist):
+            return self.toast(_A("Put the cursor on a name first", "حط المؤشر على اسم أول"), "info")
+        src = ed.get_text()
+        rngs = compute_ranges(src, ed.lang)
+        skip = sorted(rngs["st"] + rngs["cm"])
+        starts = [a for a, _ in skip]
+
+        def quoted(pos):
+            i = bisect.bisect_right(starts, pos) - 1
+            if i < 0 or pos >= skip[i][1]:
+                return False
+            a, b = skip[i]                                      # f"{name}" is code, not text
+            if ed.lang == "python" and re.match(r"(?i)(f|rf|fr)['\"]", src[a:a + 3]):
+                part = src[a:pos]
+                return part.replace("{{", "").count("{") <= part.replace("}}", "").count("}")
+            return True
+        hits = [m.start() for m in re.finditer(r"(?<![\w])%s(?!\w)" % re.escape(word), src) if not quoted(m.start())]
+        if not hits:
+            return
+        new = quick_input(self, _A("Rename", "إعادة تسمية"), _A("'%s' is used %d times in this file. New name:", "'%s' مستخدم %d مرة في الملف. الاسم الجديد:") % (word, len(hits)),
+                          word, lambda v: None if re.fullmatch(r"[A-Za-z_]\w*", v) and v not in keyword.kwlist else _A("Letters, numbers and _ only", "حروف وأرقام و _ بس"),
+                          _A("Rename", "غيّر"))
+        if not new or new == word:
+            return
+        if re.search(r"(?<!\w)%s(?!\w)" % re.escape(new), src) and not messagebox.askyesno(
+                APP, _A("'%s' already exists in this file. Rename anyway?", "'%s' موجود من قبل في الملف. تغيّر برضو؟") % new):
+            return
+        st = line_starts(src)
+        t = ed.text
+        cur = t.index("insert")
+        t.edit_separator()
+        auto = t.cget("autoseparators")
+        t.configure(autoseparators=False)
+        for pos in reversed(hits):
+            i = off2idx(st, pos)
+            t.delete(i, "%s+%dc" % (i, len(word)))
+            t.insert(i, new)
+        t.configure(autoseparators=auto)
+        t.edit_separator()
+        t.mark_set("insert", cur)
+        self.toast(_A("Renamed in %d places (Ctrl+Z to undo)", "تغيّر في %d مكان (Ctrl+Z يتراجع)") % len(hits), "success", 3000)
+
+
+class App(AppProMixin, AppCloudMixin):
     MENUS = ("File", "Edit", "View", "Run", "AI", "Tools", "Help")
 
     def __init__(self, safe=False, watchdog=None):
@@ -14673,8 +16889,35 @@ class App(AppCloudMixin):
         self.root.after(1500, self._slow_tick)
         self.root.after(300, self._boot_stage3)
 
+    def _instance_pump(self):
+        try:
+            while True:
+                files, seen = self.instance.q.get_nowait()
+                seen.set()
+                for p in files:
+                    if os.path.isfile(p):
+                        self.open_file(p)
+                self.root.deiconify()
+                self.root.lift()
+                self.root.attributes("-topmost", True)
+                self.root.after(250, lambda: self.root.attributes("-topmost", False))
+                self.root.focus_force()
+        except queue.Empty:
+            pass
+        except tk.TclError:
+            pass
+        self.root.after(250, self._instance_pump)
+
     def _boot_stage3(self):
         boot_end()
+        if update_state().get("build") == APP_BUILD:
+            update_state(ok=True, starts=0)               # this update works
+        if not (os.environ.get("LEGEND_NOBOOT") or os.environ.get("LEGEND_SHOTS")):
+            try:
+                self.instance = Instance()
+                self._instance_pump()
+            except OSError:
+                pass
         if self._watchdog is not None:
             self._watchdog.set()
         ms = (time.perf_counter() - self._t0) * 1000
@@ -15243,38 +17486,10 @@ class App(AppCloudMixin):
                                self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_reqheight()) // 3))
 
     def _whats_new_check(self):
-        """Once after the app updated itself: a quiet toast with a link to what changed. Never on a first install."""
-        prev = getattr(self, "_prev_build", None)
-        save_config(self.cfg)                 # the "Enhanced Update" card (AppCloudMixin._whats_new) shows the news now
+        save_config(self.cfg)
 
     def show_whats_new(self):
         return self._whats_new(True)
-
-    def _old_show_whats_new(self):
-        th, ar = self.theme, self.cfg.get("ui_lang") == "ar"
-        lines = WHATS_NEW.get("ar" if ar else "en") or WHATS_NEW.get("en") or []
-        w = tk.Toplevel(self.root)
-        w.title(tr("What's New"))
-        w.configure(bg=th["bg"])
-        w.transient(self.root)
-        w.resizable(False, False)
-        fam = self.ui_font.cget("family")
-        tk.Label(w, text=visual(tr("What's new in build %d") % APP_BUILD), font=(fam, fs(18), "bold"), bg=th["bg"], fg=th["accent"]).pack(padx=36, pady=(26, 12))
-        for line in lines:
-            row = tk.Frame(w, bg=th["bg"])
-            row.pack(fill="x", padx=36, pady=3)
-            side, anchor = ("right", "e") if ar else ("left", "w")
-            tk.Label(row, text="●", font=(fam, fs(8)), bg=th["bg"], fg=th["accent"]).pack(side=side, anchor="n", pady=(4, 0), padx=(0, 0) if ar else (0, 8))
-            tk.Label(row, text=visual(line), font=(fam, fs(11)), bg=th["bg"], fg=th["fg"], wraplength=440, justify="right" if ar else "left",
-                     anchor=anchor).pack(side=side, padx=(8, 0) if ar else (0, 0))
-        tk.Label(w, text=visual("حسان · MATRIX"), font=(fam, fs(9)), bg=th["bg"], fg=th.get("muted", th["fg"])).pack(pady=(14, 4))
-        Btn(w, "OK", w.destroy, kind="primary", role="bg", height=28, padx=18).pack(pady=(4, 22))
-        w.bind("<Escape>", lambda e: w.destroy())
-        self.root.update_idletasks()
-        w.update_idletasks()
-        w.geometry("+%d+%d" % (self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_reqwidth()) // 2,
-                               self.root.winfo_rooty() + (self.root.winfo_height() - w.winfo_reqheight()) // 3))
-        self._whats_new_win = w
 
     def _menu_hover_open(self, name, chip):
         try:
@@ -15366,10 +17581,6 @@ class App(AppCloudMixin):
         t.delete(a, b)
         t.insert(a, new)
         t.edit_separator()
-        try:
-            ed.on_modified() if hasattr(ed, "on_modified") else None
-        except Exception:
-            pass
 
     def _stats(self):
         ed = self.cur
@@ -15437,6 +17648,7 @@ class App(AppCloudMixin):
             return [("New Python File", "Ctrl+N", lambda: self.new_file("python")),
                     ("New C++ File", "", lambda: self.new_file("cpp", starter=True)),
                     ("New C File", "", lambda: self.new_file("c", starter=True)),
+                    ("New web page", "", lambda: self.new_from_template("Web page — HTML, CSS, JavaScript")),
                     ("New from template…", "", self._tmpl_menu), None,
                     ("Open File…", "Ctrl+O", self.open_file), ("Open Folder…", "Ctrl+Shift+O", self.open_folder),
                     ("Open Recent…", "", self._recent_menu), None,
@@ -15455,7 +17667,8 @@ class App(AppCloudMixin):
                     ("Paste", "Ctrl+V", lambda: ed(lambda e: e.text.event_generate("<<Paste>>"))),
                     ("Select All", "Ctrl+A", lambda: ed(lambda e: e.select_all())), None,
                     ("Find…", "Ctrl+F", lambda: self.findbar.show()), ("Replace…", "Ctrl+H", lambda: self.findbar.show(True)),
-                    ("Go to Line…", "Ctrl+G", self.goto_line), ("Go to Symbol…", "Ctrl+Shift+R", self.goto_symbol), None,
+                    ("Go to Line…", "Ctrl+G", self.goto_line), ("Go to Symbol…", "Ctrl+Shift+R", self.goto_symbol),
+                    ("Go to definition", "F12", self.goto_definition), ("Rename everywhere in the file…", "F2", self.rename_symbol), None,
                     ("Toggle Comment", "Ctrl+/", lambda: ed(lambda e: e.toggle_comment())),
                     ("Duplicate Line", "Ctrl+D", lambda: ed(lambda e: e.duplicate_line())),
                     ("Format Document", "", self.format_document)]
@@ -15472,6 +17685,7 @@ class App(AppCloudMixin):
                     ("Fold All", "", lambda: ed(lambda e: e.fold_all())), ("Unfold All", "", lambda: ed(lambda e: e.unfold_all()))]
         if name == "Run":
             return [("Run", "F5  ·  Ctrl+R", self.run_current), ("Debug", "F6", self.debug_current),
+                    ("X-ray: watch the code run", "Ctrl+Shift+X", self.open_xray),
                     ("Toggle breakpoint", "F9", lambda: ed(lambda e: e.toggle_breakpoint())), ("Run without debugging", "Ctrl+F5", self.run_current),
                     ("Build only", "F7", lambda: self.run_current(build_only=True)), ("Stop", "Shift+F5  ·  Ctrl+.", self.stop_run), None,
                     ("Show Terminal", "", lambda: self.show_panel(True, "Terminal")),
@@ -15479,7 +17693,7 @@ class App(AppCloudMixin):
                     ("Compiler & Python settings…", "", lambda: self.open_settings("Python"))]
         if name == "AI":
             q = lambda k: self.ai_panel.quick(k)
-            return [("Open Assistant", "Ctrl+L", self.toggle_ai), ("Ask AI to write code here…", "Ctrl+K", self.ai_inline), None,
+            return [("Legend Agent: build it for me", "Ctrl+Shift+A", self.open_agent), ("Open Assistant", "Ctrl+L", self.toggle_ai), ("Ask AI to write code here…", "Ctrl+K", self.ai_inline), None,
                     ("Explain this code", "", lambda: q("explain")), ("Fix errors", "", lambda: q("fix")), ("Explain last error", "", lambda: q("error_help")),
                     ("Improve this code", "", lambda: q("improve")), ("Refactor", "", lambda: q("refactor")),
                     ("Generate code…", "", lambda: q("generate")), ("Add comments", "", lambda: q("comment")),
@@ -15488,7 +17702,10 @@ class App(AppCloudMixin):
                     ("AI settings…", "", lambda: self.open_settings("AI"))]
         if name == "Tools":
             X = self._xform
-            return [("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
+            return [("X-ray: watch the code run", "Ctrl+Shift+X", self.open_xray), ("Legend Agent: build it for me", "Ctrl+Shift+A", self.open_agent),
+                    ("Code Studio: picture or video", "", self.open_studio), ("My progress", "", self.open_stats),
+                    ("Power mode: " + ("On" if self.cfg.get("power_mode") else "Off"), "", self.toggle_power), None,
+                    ("Game Engine", "", self.open_engine), ("Legend Academy", "", self.open_academy),
                     ("Live preview (HTML / Markdown)", "Ctrl+Shift+V", self.live_preview), ("Export as an app (.exe / .app)", "", self.export_current), None,
                     ("Community", "", self.open_community), ("Classroom", "", self.open_classroom), ("Daily challenge", "", self.open_daily),
                     ("Theme editor", "", self.open_theme_editor), ("Source control (Git)", "", self.open_git), ("Custom shortcuts", "", self.open_keymap),
@@ -15524,6 +17741,8 @@ class App(AppCloudMixin):
                  ("Ask AI about " + ("selection" if has else "this file"), "", lambda: q("explain")),
                  ("Fix with AI", "", lambda: q("fix")), ("Improve with AI", "", lambda: q("improve")),
                  ("Ask AI to write here…", "Ctrl+K", self.ai_inline), None,
+                 ("Go to definition", "F12", self.goto_definition), ("Rename everywhere in the file…", "F2", self.rename_symbol),
+                 ("Picture or video of this code", "", self.open_studio), None,
                  ("Go to Line…", "Ctrl+G", self.goto_line), ("Go to Symbol…", "Ctrl+Shift+R", self.goto_symbol)]
         PopupMenu(self, items, ev.x_root, ev.y_root)
 
@@ -15538,7 +17757,7 @@ class App(AppCloudMixin):
     def _lang_menu(self):
         c = self.st_lang
         PopupMenu(self, [(v, "", lambda k=k: self._ed(lambda e: (e.set_lang(k), self.update_status()))) for k, v in LANG_LABEL.items()],
-                  c.winfo_rootx(), c.winfo_rooty() - 130)
+                  c.winfo_rootx(), c.winfo_rooty() - 24 - 30 * len(LANG_LABEL))
 
     def open_crash_log(self):
         if os.path.exists(CRASH_LOG):
@@ -15639,16 +17858,8 @@ class App(AppCloudMixin):
             pass
 
     def restart(self):
-        """Start a fresh copy of the app (used after a language change) and close this one."""
-        try:
-            save_config(self.cfg)
-            argv = [sys.executable] if FROZEN else [gui_python(), SCRIPT_PATH]
-            subprocess.Popen(argv, cwd=os.path.dirname(SCRIPT_PATH),
-                             creationflags=(subprocess.CREATE_NO_WINDOW if IS_WIN else 0))
-        except Exception as e:
-            self.toast("Could not restart: %s" % e, "error")
-            return
-        self.on_quit()
+        """Start a fresh copy (used after a language change). The new copy starts only after this one has saved everything."""
+        self.restart_app()
 
     def reset_layout(self):
         self.cfg.update(sidebar_w=260, ai_w=410, panel_h=220)
@@ -15729,7 +17940,7 @@ class App(AppCloudMixin):
                  ("E", lambda: self.activity("explorer", True)), ("F", lambda: self.activity("search", True)),
                  ("O", self.open_folder), ("S", self.save_as), ("P", self.palette), ("T", self._theme_menu_center),
                  ("equal", lambda: self.zoom(1)), ("plus", lambda: self.zoom(1)), ("minus", lambda: self.zoom(-1)),
-                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("V", self.live_preview), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
+                 ("0", lambda: self.zoom(0)), ("comma", lambda: self.open_settings()), ("r", self.run_current), ("R", self.goto_symbol), ("V", self.live_preview), ("X", self.open_xray), ("A", self.open_agent), ("period", self.stop_run), ("l", self.toggle_ai), ("k", self.ai_inline)]
         self._app_ctrl = {k: fn for k, fn in table}
         for mod in mods:
             for key, fn in table:
@@ -15752,6 +17963,10 @@ class App(AppCloudMixin):
             pass
 
     def _esc(self):
+        nw = getattr(self, "_news_w", None)
+        if nw is not None and nw.winfo_exists():
+            nw.destroy()
+            return True
         if self.popup:
             self.close_popup()
             return True
@@ -15946,14 +18161,16 @@ class App(AppCloudMixin):
             except Exception:
                 return
             self.st_pos.configure(text="Ln %s, Col %d" % (ln, int(col) + 1))
-            self.st_lang.configure(text=LANG_LABEL[ed.lang])
+            self.st_lang.configure(text=LANG_LABEL.get(ed.lang, "Text"))
+            self.st_enc.configure(text={"utf-8": "UTF-8", "utf-8-sig": "UTF-8 BOM", "cp1256": "Windows-1256", "latin-1": "Latin-1",
+                                        "utf-16": "UTF-16"}.get(ed.encoding, ed.encoding) + (" · CRLF" if ed.eol != "\n" else ""))
             self.st_spaces.configure(text="Spaces: %d" % len(ed.tab))
             if ed.syn_msg:
                 self.st_syn.fg_override = self.theme["red"]
                 self.st_syn.configure(text="⛔ " + ed.syn_msg[:60])
             else:
-                self.st_syn.fg_override = self.theme["green"] if ed.lang == "python" else None
-                self.st_syn.configure(text="✔ No syntax errors" if ed.lang == "python" else "")
+                self.st_syn.fg_override = self.theme["green"] if ed.lang in ("python", "json") else None
+                self.st_syn.configure(text="✔ No syntax errors" if ed.lang in ("python", "json") else "")
             self.st_syn.retheme()
         if self.ai_visible():
             self.ai_panel.refresh_context()
@@ -16086,7 +18303,7 @@ class App(AppCloudMixin):
     def open_file(self, path=None):
         if not isinstance(path, str):
             path = filedialog.askopenfilename(title="Open file", filetypes=[
-                ("Code", "*.py *.pyw *.cpp *.cc *.cxx *.c *.h *.hpp *.txt"), ("All files", "*.*")])
+                ("Code", "*.py *.pyw *.cpp *.cc *.cxx *.c *.h *.hpp *.html *.css *.js *.json *.java *.md *.txt"), ("All files", "*.*")])
         if not path:
             return
         norm = os.path.normcase(os.path.abspath(path))
@@ -16101,21 +18318,84 @@ class App(AppCloudMixin):
             self.set_status("Opening %s…" % os.path.basename(path))
             with open(path, "rb") as f:
                 raw = f.read()
-            try:
-                content = raw.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                content = raw.decode("latin-1")
+            sig = file_sig(path)
         except Exception as e:
             messagebox.showerror(APP, "Could not open file:\n%s" % e)
             return
-        content = content.replace("\r\n", "\n").replace("\r", "\n")
+        got = decode_text(raw)
+        if got is None:
+            self.set_status("")
+            self.toast(_A("%s is not a text file", "%s مو ملف نصي") % os.path.basename(path), "warn", 5000,
+                       action=(_A("Open it", "افتحه"), lambda: self.open_in_os(path)))
+            return
+        content, enc, eol = got
         if len(self.editors) == 1 and not self.editors[0].path and not self.editors[0].dirty \
                 and not self.editors[0].get_text().strip():
             self._destroy_editor(self.editors[0])
         push_recent(self.cfg, "recent_files", os.path.abspath(path))
         ed = self.add_editor(path, content)
+        ed.encoding, ed.eol, ed.disk = enc, eol, sig
+        self.update_status()
         self.set_status("")
         return ed
+
+    def open_in_os(self, path):
+        try:
+            if IS_WIN:
+                os.startfile(path)
+            else:
+                subprocess.Popen(["open" if IS_MAC else "xdg-open", path])
+        except OSError as e:
+            self.toast(str(e)[:120], "error")
+
+    # ---- files changed by another program ----
+    def _outside_change(self, ed):
+        """True when the file on disk is no longer the one this tab was opened from / last saved to."""
+        now = file_sig(ed.path) if ed.path else None
+        return bool(now and ed.disk and now != ed.disk)
+
+    def _reload_from_disk(self, ed):
+        try:
+            with open(ed.path, "rb") as f:
+                raw = f.read()
+            sig = file_sig(ed.path)
+        except OSError:
+            return False
+        got = decode_text(raw)
+        if got is None:
+            return False
+        text, ed.encoding, ed.eol = got
+        ed.disk, ed.conflict = sig, False
+        if text != ed.get_text():
+            t = ed.text
+            cur, top = t.index("insert"), t.yview()[0]
+            t.edit_separator()
+            t.delete("1.0", "end-1c")
+            t.insert("1.0", text)
+            t.edit_separator()
+            t.mark_set("insert", cur)
+            t.yview_moveto(top)
+            t.edit_modified(False)
+            ed.highlight()
+            ed.check_python()
+        ed.dirty = False
+        self.tabbar.refresh()
+        return True
+
+    def _watch_disk(self):
+        """Every couple of seconds: tabs without unsaved work follow the file; tabs with unsaved work ask you."""
+        for ed in list(self.editors):
+            if not ed.path or getattr(ed, "room", None) is not None or not self._outside_change(ed):
+                continue
+            if not ed.dirty:
+                if self._reload_from_disk(ed):
+                    self.toast(_A("%s changed outside - reloaded", "%s تغيّر من برا - حدّثته") % ed.title(), "info", 2600)
+            elif not ed.conflict:
+                ed.conflict = True
+                history_add(ed.path + ".mine", ed.get_text())
+                self.toast(_A("%s was changed by another program. Autosave is paused for it.",
+                              "%s عدّله برنامج ثاني. وقفت الحفظ التلقائي له.") % ed.title(), "warn", 12000,
+                           action=(_A("Load theirs", "خذ الجديد"), lambda ed=ed: ed in self.editors and self._reload_from_disk(ed)))
 
     def _destroy_editor(self, ed):
         if ed in self.editors:
@@ -16171,10 +18451,26 @@ class App(AppCloudMixin):
                 data = "\n".join(l.rstrip() for l in data.split("\n"))
             if self.cfg.get("final_newline") and not data.endswith("\n"):
                 data += "\n"
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(data)
+            if ed.path == path and self._outside_change(ed):
+                if quiet:                               # autosave never overwrites somebody else's change
+                    return False
+                if not messagebox.askyesno(APP, _A("%s was changed by another program since you opened it.\n\nReplace it with your version?",
+                                                   "%s تغيّر من برنامج ثاني بعد ما فتحته.\n\nتكتب نسختك فوقه؟") % os.path.basename(path), icon="warning"):
+                    return False
+            if ed.eol != "\n":
+                data = data.replace("\n", ed.eol)
+            try:
+                raw = data.encode(ed.encoding)
+            except UnicodeEncodeError:                  # a new character the old encoding doesn't have
+                ed.encoding = "utf-8"
+                raw = data.encode("utf-8", "replace")
+            atomic_write(path, raw)
+            ed.disk, ed.conflict = file_sig(path), False
         except Exception as e:
-            messagebox.showerror(APP, "Could not save:\n%s" % e)
+            if quiet:
+                self.set_status(_A("Could not save: ", "ما قدرت أحفظ: ") + str(e)[:120])
+            else:
+                messagebox.showerror(APP, "Could not save:\n%s" % e)
             return False
         ed.dirty = False
         self.tabbar.refresh()
@@ -16337,7 +18633,18 @@ class App(AppCloudMixin):
         if not ed or self.home_visible:
             self.toast("Open a file first", "warn")
             return
-        if ed.lang not in ("python", "cpp", "c"):
+        if ed.lang in ("html", "css", "md"):                        # a page runs in the browser, and follows your typing
+            if ed.path and ed.dirty and self.cfg.get("autosave_on_run", True):
+                self.save(ed)
+            if ed.lang == "css":
+                page = next((e for e in self.editors if e.lang == "html"), None)
+                if page is None:
+                    self.toast(_A("Open the HTML page that uses this file, then press Run", "افتح صفحة HTML اللي تستخدم الملف هذا واضغط Run"), "info", 4000)
+                    return
+                self.switch_to(page)
+            self.live_preview()
+            return
+        if ed.lang not in ("python", "cpp", "c", "js", "java"):
             self.toast("Pick a language (Python / C++ / C) from the status bar first.", "warn", 3500)
             return
         src = self._prepare_source(ed)
@@ -16371,6 +18678,16 @@ class App(AppCloudMixin):
                 self.toast(tr("Python is not installed"), "error", 6000, action=(tr("Download"), lambda: webbrowser.open("https://www.python.org/downloads/")))
                 return
             steps.append(("run", [py, "-u", src] + args, cwd))
+        elif ed.lang in ("js", "java"):
+            exe = "node" if ed.lang == "js" else "java"
+            tool = find_tool([exe], [r"C:\Program Files\nodejs\node.exe"] if IS_WIN and exe == "node" else [])
+            if not tool:
+                self.toast(_A("%s is needed to run this file", "تحتاج %s عشان يشتغل الملف") % ("Node.js" if exe == "node" else "Java"), "warn", 9000,
+                           action=(tr("Download"), lambda: webbrowser.open("https://nodejs.org" if exe == "node" else "https://adoptium.net")))
+                return
+            if build_only:
+                return
+            steps.append(("run", [tool, src] + args, cwd))
         else:
             is_cpp = ed.lang == "cpp"
             comp = find_cxx(self.cfg) if is_cpp else find_cc(self.cfg)
@@ -16404,10 +18721,10 @@ class App(AppCloudMixin):
         self.phase = "build" if steps[0][0] == "compile" else "run"
         if self.phase == "build":
             self.show_panel(True, "Output")
-            self.bottom.output.append("▶ Building %s  [%s]\n" % (ed.title(), LANG_LABEL[ed.lang]), "info")
+            self.bottom.output.append("▶ Building %s  [%s]\n" % (ed.title(), LANG_LABEL.get(ed.lang, "Text")), "info")
         else:
             self.show_panel(True, "Terminal")
-            self.bottom.term.append("▶ %s  [%s]\n" % (ed.title(), LANG_LABEL[ed.lang]), "info")
+            self.bottom.term.append("▶ %s  [%s]\n" % (ed.title(), LANG_LABEL.get(ed.lang, "Text")), "info")
         self.set_state("Building…" if self.phase == "build" else "Running…", "yellow")
         self.run_btn.set_enabled(False)
         self.stop_btn.set_enabled(True)
@@ -16448,8 +18765,11 @@ class App(AppCloudMixin):
             # pygame has no ready build for the newest Pythons; pygame-ce is the maintained drop-in (same 'import pygame')
             for name in ([pkg, "pygame-ce"] if pkg == "pygame" else [pkg]):
                 box["msg"] = tr("Installing %s…") % name
-                r = subprocess.run([py, "-m", "pip", "install", "--user", "--prefer-binary", name], capture_output=True, text=True,
+                r = subprocess.run([py, "-m", "pip", "install", "--user", "--prefer-binary", name], capture_output=True, encoding="utf-8", errors="replace",
                                    creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0, timeout=600)
+                if r.returncode != 0 and "externally-managed" in (r.stderr or ""):
+                    r = subprocess.run([py, "-m", "pip", "install", "--user", "--break-system-packages", "--prefer-binary", name],
+                                       capture_output=True, encoding="utf-8", errors="replace", timeout=600)
                 if r.returncode == 0:
                     break
             if r.returncode != 0:
@@ -16459,7 +18779,7 @@ class App(AppCloudMixin):
                 if IS_WIN and os.path.isfile(rt) and os.path.abspath(rt) != os.path.abspath(py):
                     for name in (["pygame-ce", pkg] if pkg == "pygame" else [pkg]):
                         box["msg"] = tr("Installing %s…") % name
-                        r = subprocess.run([rt, "-m", "pip", "install", "--prefer-binary", name], capture_output=True, text=True,
+                        r = subprocess.run([rt, "-m", "pip", "install", "--prefer-binary", name], capture_output=True, encoding="utf-8", errors="replace",
                                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=600)
                         if r.returncode == 0:
                             return rt
@@ -16667,8 +18987,13 @@ class App(AppCloudMixin):
 
     def _poll(self):
         self._poll_ai()
+        flood = False
+        t_end = time.perf_counter() + 0.012                   # never hold the window for longer than a frame
         try:
             for _ in range(400):
+                if time.perf_counter() > t_end:
+                    flood = True
+                    break
                 gen, kind, *rest = self.runner.q.get_nowait()
                 if gen != self.runner.gen and kind != "done":
                     continue
@@ -16693,6 +19018,8 @@ class App(AppCloudMixin):
                         continue
                     rc, secs = rest
                     ok = rc == 0
+                    if self.run_started or self.phase == "run" or not ok:
+                        self.stat_run(ok)
                     if self.run_started or self.phase == "run":
                         self.bottom.term.append("\n%s Process finished with exit code %s in %.2fs\n" % ("✔" if ok else "✖", rc, secs),
                                                 "info" if ok else "err")
@@ -16716,7 +19043,7 @@ class App(AppCloudMixin):
         except queue.Empty:
             pass
         if self.runner.running or self.ai_jobs or not self.runner.q.empty() or not self.ai_q.empty():
-            self._poll_job = self.root.after(20, self._poll)
+            self._poll_job = self.root.after(45 if flood else 20, self._poll)      # a flood leaves time for drawing and for Stop
         else:
             self._poll_job = None            # nothing running: no timer at all (an idle IDE wakes up almost never)
 
@@ -16939,7 +19266,7 @@ class App(AppCloudMixin):
         def error(msg):
             self.set_status("⚠ " + msg)
             self.toast(msg, "error", 5000)
-        self.ai_request(AI_INLINE_SYSTEM.format(lang=LANG_LABEL[ed.lang]), [{"role": "user", "content": user}],
+        self.ai_request(AI_INLINE_SYSTEM.format(lang=LANG_LABEL.get(ed.lang, "Text")), [{"role": "user", "content": user}],
                         on_delta=buf.append, on_done=done, on_error=error, max_tokens=2048)
 
     # ---- dialogs ---------------------------------------------------------------------------------------------------------
@@ -17008,7 +19335,8 @@ class App(AppCloudMixin):
                 cur, y = e.text.index("insert"), e.text.yview()[0]
             except tk.TclError:
                 cur, y = "1.0", 0.0
-            tabs.append(dict(path=e.path, lang=e.lang, text=txt if keep else None, dirty=bool(e.dirty), cursor=cur, y=y, n=e.untitled_n))
+            tabs.append(dict(path=e.path, lang=e.lang, text=txt if keep else None, dirty=bool(e.dirty), cursor=cur, y=y, n=e.untitled_n,
+                             disk=list(e.disk) if e.disk else None))
         plain = [e for e in self.editors if getattr(e, "room", None) is None]
         return dict(v=2, tabs=tabs, active=plain.index(self.cur) if self.cur in plain else 0, home=self.home_visible)
 
@@ -17056,7 +19384,7 @@ class App(AppCloudMixin):
                     return
                 info = best
                 build = int(info.get("build", 0))
-                if build <= APP_BUILD:
+                if build <= APP_BUILD or build == update_state().get("skip"):
                     return
                 with urllib.request.urlopen(urllib.request.Request(base + "legend_code_main.py", headers={"User-Agent": UA}), timeout=60) as r:
                     data = r.read()
@@ -17066,6 +19394,16 @@ class App(AppCloudMixin):
                 tmp = me + ".new"
                 with open(tmp, "wb") as f:
                     f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                py = bundled_python() or (None if FROZEN else sys.executable)
+                if py:                                    # load it once in a separate process: a version that can't even start is refused
+                    r = subprocess.run([py, "-c", "import sys, runpy; runpy.run_path(sys.argv[1], run_name='lc_check')", tmp],
+                                       capture_output=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW if IS_WIN else 0)
+                    if r.returncode != 0:
+                        raise RuntimeError("the new version did not load: " + r.stderr.decode("utf-8", "replace")[-160:])
+                shutil.copy(me, me + ".prev")
+                update_state(build=build, starts=0, ok=False)
                 os.replace(tmp, me)
                 for p in glob.glob(os.path.join(os.path.dirname(me), "__pycache__", "legend_code_main*.pyc")):
                     try:
@@ -17082,6 +19420,14 @@ class App(AppCloudMixin):
             self._update_told = True
             self.toast(tr("Legend Code was updated. Restart it to use the new version."), "info", 15000,
                        action=(_A("Restart now", "أعد التشغيل"), self.restart_app))
+        try:
+            self._watch_disk()
+        except Exception:
+            log_crash("watch")
+        try:
+            self._stat_tick()
+        except Exception:
+            log_crash("stats")
         self._autosave_step()
         self.save_session()
         try:                                                  # settings are written whenever they changed
@@ -17119,6 +19465,8 @@ class App(AppCloudMixin):
                     ed.text.delete("1.0", "end-1c")
                     ed.text.insert("1.0", text)
                     ed.dirty = True
+                    if t.get("disk"):                     # the file changed while the app was closed: ask before overwriting it
+                        ed.disk = tuple(t["disk"])
                 if ed is None:
                     continue
                 try:
@@ -17233,8 +19581,12 @@ class App(AppCloudMixin):
                 pass
         if self._built("ai_panel"):
             save_chat(self.ai_panel.msgs)
+        if getattr(self, "_engine", None) is not None:
+            self._engine.flush()
         self.ai_cancel()
         self.runner.stop(wait=True)
+        if getattr(self, "instance", None) is not None:
+            self.instance.close()                               # before the new copy starts, or it would hand over to this one
         if getattr(self, "_restart_after", False):
             self._spawn_again()
         self.root.destroy()
@@ -17341,6 +19693,12 @@ def build_commands(app):
          ("AI: Generate Code", "", lambda: q("generate")), ("AI: Add Comments", "", lambda: q("comment")),
          ("AI: Write Tests", "", lambda: q("tests")), ("AI: Ask Inline at Cursor", "Ctrl+K", app.ai_inline),
          ("AI Settings", "", lambda: app.open_settings("AI"))]
+    have = {c[0] for c in C}
+    for it in app._menu_items_raw("Tools") + app._menu_items_raw("File"):          # everything in the menus can be found here too
+        if it and it[0] not in have and it[2]:
+            have.add(it[0])
+            C.append(tuple(it[:3]))
+    C += [(k, sc, fn) for k, sc, fn in (("Go to definition", "F12", app.goto_definition), ("Rename everywhere in the file…", "F2", app.rename_symbol))]
     for n in THEME_ORDER:
         C.append(("Theme: " + n, "", lambda n=n: app.set_theme(n)))
     for n in TEMPLATES:
@@ -17991,6 +20349,9 @@ class SettingsWindow:
         self.switch("Word wrap", "word_wrap", apply=ap)
         self.switch("Line numbers", "line_numbers", apply=ap, default=True)
         self.switch("Highlight current line", "highlight_line", apply=ap, default=True)
+        self.switch(_A("Minimap", "خريطة الكود"), "minimap", _A("A small picture of the whole file on the right. Click it to jump.", "صورة صغيرة للملف كامل على اليمين. اضغطها عشان تنتقل."), apply=ap, default=True)
+        self.switch(_A("Errors at the end of the line", "الأخطاء بجنب السطر"), "error_lens", _A("The message shows next to the code, in your language.", "الشرح يطلع بجنب الكود وبلغتك."), apply=ap, default=True)
+        self.switch(_A("Power mode", "وضع القوة"), "power_mode", _A("Sparks and a combo counter while you type.", "شرارات وعداد كومبو وأنت تكتب."))
         self.switch("Bracket matching", "bracket_match", "Highlights the partner of the bracket next to the cursor.", apply=ap, default=True)
 
     def page_python(self):
@@ -18218,7 +20579,129 @@ class SettingsWindow:
 
 
 # ----------------------------------------------------------------------------
+#  One window per user, and a way back from a broken update
+# ----------------------------------------------------------------------------
+INSTANCE_PATH = os.path.join(HOME, ".legend_instance.json")
+UPDATE_STATE = os.path.join(HOME, ".legend_update.json")
+
+
+class Instance:
+    """Two copies of the app would overwrite each other's open tabs, so a second start just brings the first window forward
+    (and opens the file you double-clicked there)."""
+
+    def __init__(self):
+        import socket
+        self.q = queue.Queue()
+        self.key = "%032x" % random.SystemRandom().getrandbits(128)
+        self.srv = socket.socket()
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(4)
+        with open(INSTANCE_PATH + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"port": self.srv.getsockname()[1], "key": self.key, "pid": os.getpid()}, f)
+        if not IS_WIN:
+            os.chmod(INSTANCE_PATH + ".tmp", 0o600)
+        os.replace(INSTANCE_PATH + ".tmp", INSTANCE_PATH)
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            try:
+                c.settimeout(1.0)
+                m = json.loads(c.makefile("r", encoding="utf-8").readline(65536))
+                if m.get("key") == self.key:
+                    seen = threading.Event()
+                    self.q.put(([x for x in m.get("files") or [] if isinstance(x, str)][:20], seen))
+                    c.sendall(b"ok" if seen.wait(2.0) else b"no")       # a frozen window doesn't answer: then a new one may open
+            except (OSError, ValueError, AttributeError):
+                pass
+            finally:
+                c.close()
+
+    def close(self):
+        try:
+            with open(INSTANCE_PATH, encoding="utf-8") as f:
+                mine = json.load(f).get("key") == self.key
+            if mine:
+                os.remove(INSTANCE_PATH)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.srv.close()
+        except OSError:
+            pass
+
+    @staticmethod
+    def handoff(files):
+        """True when another window took over (this start can end)."""
+        import socket
+        try:
+            with open(INSTANCE_PATH, encoding="utf-8") as f:
+                d = json.load(f)
+            c = socket.create_connection(("127.0.0.1", int(d["port"])), timeout=0.5)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        try:
+            c.settimeout(3.0)
+            c.sendall((json.dumps({"key": d.get("key"), "files": files}) + "\n").encode("utf-8"))
+            return c.recv(2) == b"ok"
+        except OSError:
+            return False
+        finally:
+            c.close()
+
+
+def update_state(**kw):
+    """{'build', 'starts', 'ok', 'skip'} about the last installed update."""
+    try:
+        with open(UPDATE_STATE, encoding="utf-8") as f:
+            d = json.load(f)
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    if kw:
+        d.update(kw)
+        try:
+            with open(UPDATE_STATE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(UPDATE_STATE + ".tmp", UPDATE_STATE)
+        except OSError:
+            pass
+    return d
+
+
+def update_guard():
+    """An update that could not start twice in a row is undone: the version that worked comes back. True = restart now."""
+    d = update_state()
+    if d.get("build") != APP_BUILD or d.get("ok"):
+        return False
+    me = os.path.abspath(globals().get("__file__") or "")
+    prev = me + ".prev"
+    n = int(d.get("starts", 0) or 0)
+    if n >= 2 and os.path.isfile(prev):
+        try:
+            shutil.copy(prev, me + ".new")
+            os.replace(me + ".new", me)
+        except OSError:
+            return False
+        update_state(skip=APP_BUILD, build=0, ok=True, starts=0)
+        return True
+    update_state(starts=n + 1)
+    return False
+
+
 def main():
+    me = os.path.abspath(globals().get("__file__") or sys.argv[0])
+    if update_guard():
+        kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
+        subprocess.Popen([sys.executable] if FROZEN else [sys.executable, me], cwd=os.path.dirname(me), close_fds=True, **kw)
+        return
+    if not (os.environ.get("LEGEND_NOBOOT") or os.environ.get("LEGEND_SHOTS")) and \
+            Instance.handoff([os.path.abspath(p) for p in sys.argv[1:] if os.path.isfile(p)]):
+        return
     safe = boot_begin()
     wd = start_watchdog(12)
     try:

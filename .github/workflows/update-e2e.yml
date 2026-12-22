@@ -1,0 +1,14 @@
+name: Update end to end
+on:
+  workflow_dispatch:
+    inputs:
+      from: { description: "release to update from", default: "v3.0.45" }
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { FROM: "${{ inputs.from }}" }
+        run: ./tests/update_e2e.ps1
