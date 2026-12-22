@@ -62,6 +62,11 @@ app.cfg["power_mode"] = True; ed.goto(9, 30); ed.text.focus_force(); pump(.5)
 for i in range(130): app.power_hit(ed); app.root.update(); time.sleep(.012)
 shot("power"); app.cfg["power_mode"] = False
 app.switch_to(ed); ed.text.tag_add("sel", "12.0", "17.end"); g["webbrowser"].open = lambda u: None; app.open_studio(); ed.text.tag_remove("sel", "1.0", "end"); shutil.copy(H + "/.legend_studio/studio.html", "shots/studio.html")
+x = g["XRayWindow"](app, g["XRAY_SAMPLES"][0][2], "bubble_sort.py"); x.w.geometry("1100x640+200+80"); pump(9, lambda: x.res); pump(1); fr = []
+for i in range(0, len(x.res["steps"]), 1):
+    x.go(i); app.root.update(); time.sleep(.03); app.root.update()
+    a, b = x.w.winfo_rootx(), x.w.winfo_rooty(); fr.append(ImageGrab.grab((a, b, a + x.w.winfo_width(), b + x.w.winfo_height())).convert("RGB").resize((880, 512)).quantize(48))
+fr[0].save("shots/xray.gif", save_all=True, append_images=fr[1:] + [fr[-1]] * 8, duration=170, loop=0, optimize=False); x.w.destroy()
 g["set_lang"]({"ui_lang": "ar"}); app.cfg["ui_lang"] = "ar"
 app._whats_new(True); pump(1.5); shot("ar_news"); app._esc(); pump(6); app.show_home(); pump(2); shot("ar_home")
 x = g["XRayWindow"](app, g["XRAY_SAMPLES"][0][2], "sort.py"); x.w.geometry("1360x820+200+80"); pump(9, lambda: x.res); x.go(41); pump(1); shot("ar_xray", x.w); x.w.destroy()

@@ -2671,7 +2671,7 @@ class Runner:
             while True:
                 if gen != self.gen:
                     break
-                b = stream.read1(16384) if hasattr(stream, "read1") else stream.read(1)
+                b = stream.read1(8192) if hasattr(stream, "read1") else stream.read(1)
                 if not b:
                     break
                 s = dec.decode(b)
@@ -7528,7 +7528,7 @@ class RunView(tk.Frame):
 #  Log view (terminal / output / debug console) with clickable error lines
 # ----------------------------------------------------------------------------
 class LogView(tk.Frame):
-    MAX_LINES = 8000
+    MAX_LINES = 4000 if IS_MAC else 8000                 # drawing long logs is slow on macOS
 
     def __init__(self, master, app, name="log"):
         super().__init__(master)
@@ -15936,6 +15936,10 @@ class AgentWindow:
         self.log.tag_configure("code", font=app.font, foreground=th["muted"])
         self.log.configure(state="disabled")
         self.paint_where()
+        if app.ai.provider() == "free" and not (app.cfg.get("free_url") or "").strip():     # say it before the wait, not after
+            self.say(_A("The built-in free AI has a small limit shared by everyone, so it is often busy. For the Agent, add your own free key (two minutes).",
+                        "الذكاء المجاني المدمج حدّه صغير ومشترك بين الكل، وكثير يكون مزحوم. للوكيل حط مفتاحك المجاني (دقيقتين)."), "dim")
+            self.buttons((_A("Add a free key", "حط مفتاح مجاني"), lambda: app.open_settings("AI"), "outline"))
         self.inp.bind("<Return>", lambda e: None if e.state & 1 else (self.start(), "break")[1])
         w.protocol("WM_DELETE_WINDOW", self.close)
         w.bind("<Escape>", lambda e: self.close())
@@ -18983,10 +18987,12 @@ class App(AppProMixin, AppCloudMixin):
 
     def _poll(self):
         self._poll_ai()
+        flood = False
         t_end = time.perf_counter() + 0.012                   # never hold the window for longer than a frame
         try:
             for _ in range(400):
                 if time.perf_counter() > t_end:
+                    flood = True
                     break
                 gen, kind, *rest = self.runner.q.get_nowait()
                 if gen != self.runner.gen and kind != "done":
@@ -19037,7 +19043,7 @@ class App(AppProMixin, AppCloudMixin):
         except queue.Empty:
             pass
         if self.runner.running or self.ai_jobs or not self.runner.q.empty() or not self.ai_q.empty():
-            self._poll_job = self.root.after(20, self._poll)
+            self._poll_job = self.root.after(45 if flood else 20, self._poll)      # a flood leaves time for drawing and for Stop
         else:
             self._poll_job = None            # nothing running: no timer at all (an idle IDE wakes up almost never)
 
