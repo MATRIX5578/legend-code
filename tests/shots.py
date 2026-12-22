@@ -8,6 +8,7 @@ json.dump({"user_name": "Hassan", "name_asked": True, "greeting": False, "accoun
 sys.argv = ["x"]; g = {"__name__": "lc", "__file__": os.path.abspath("tests/legend_code_main.py")}
 exec(compile(open("tests/legend_code_main.py", encoding="utf-8").read(), "lc", "exec"), g)
 open(g["NEWS_PATH"], "w").write(g["NEWS_ID"])
+g["App"]._check_announcement = lambda self: None
 app = g["App"](); app._offer_shortcut = lambda: None
 def pump(s, until=None):
     t = time.time()
@@ -15,7 +16,7 @@ def pump(s, until=None):
         app.root.update(); time.sleep(.004)
         if until and until(): return
 def shot(n, w=None):
-    pump(.4); app.root.update(); im = ImageGrab.grab()
+    pump(.4); app.root.update(); im = ImageGrab.grab(); w = w or app.root
     if w is not None:
         x, y = w.winfo_rootx(), w.winfo_rooty(); im = im.crop((x, y, x + w.winfo_width(), y + w.winfo_height()))
     im.convert("RGB").save("shots/%s.jpg" % n, quality=88)
@@ -57,7 +58,7 @@ random.seed(4); st = app._st(); now = time.time()
 for k in range(182):
     if random.random() < .72 or k < 12: st["days"][time.strftime("%Y-%m-%d", time.localtime(now - k * 86400))] = {"s": random.choice((400, 1500, 2600, 5000, 7600)), "r": random.randint(1, 14)}
 st["langs"].update(python=210000, cpp=90000, html=30000, js=22000); st["n"].update(xray=3, studio=2, fixed=14, combo=130); app._check_ach(); app.open_stats(); app._stats_w.geometry("860x880+300+40"); pump(1.5); shot("progress", app._stats_w); app._stats_w.destroy()
-app.cfg["power_mode"] = True; ed.text.mark_set("insert", "9.29"); ed.text.focus_force()
+app.cfg["power_mode"] = True; ed.goto(9, 30); ed.text.focus_force(); pump(.5)
 for i in range(130): app.power_hit(ed); app.root.update(); time.sleep(.012)
 shot("power"); app.cfg["power_mode"] = False
 app.switch_to(ed); ed.text.tag_add("sel", "12.0", "17.end"); g["webbrowser"].open = lambda u: None; app.open_studio(); shutil.copy(H + "/.legend_studio/studio.html", "shots/studio.html")

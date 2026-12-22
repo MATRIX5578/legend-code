@@ -8423,7 +8423,7 @@ class AIPanel(tk.Frame):
 class CardStrip(tk.Canvas):
     """The start cards on ONE canvas: rounded (follows the Shapes setting), one hue each in colourful mode,
     they float in one after another and lift when you point at them."""
-    H = 124
+    H = 132
 
     def __init__(self, master, app, specs, role="bg", inset=0, host=None):
         super().__init__(master, height=self.H, highlightthickness=0, bd=0)
@@ -16566,9 +16566,9 @@ class AppProMixin:
         for i, (aid, en, a, hen, har, _) in enumerate(ACHIEVEMENTS):
             got = aid in st["ach"]
             x, yy = 28 + (i % 4) * 200, y + 22 + (i // 4) * 76
-            aa_round_rect(c, x, yy, x + 186, yy + 66, 12, mix(th["panel"], th["accent"], .14) if got else th["panel"], line=th["accent"] if got else th["border"])
-            c.create_text(x + 14, yy + 21, text=visual(_A(en, a)), anchor="w", font=(fam, fs(10), "bold"), fill=th["fg"] if got else th["muted"])
-            c.create_text(x + 14, yy + 40, text=visual(_A(hen, har)), anchor="w", font=(fam, fs(8)), fill=th["muted"], width=160)
+            aa_round_rect(c, x, yy, x + 186, yy + 68, 12, mix(th["panel"], th["accent"], .14) if got else th["panel"], line=th["accent"] if got else th["border"])
+            c.create_text(x + 14, yy + 18, text=visual(_A(en, a)), anchor="w", font=(fam, fs(10), "bold"), fill=th["fg"] if got else th["muted"])
+            c.create_text(x + 14, yy + 31, text=visual(_A(hen, har)), anchor="nw", font=(fam, fs(8)), fill=th["muted"], width=160)
         c.configure(height=y + 22 + ((len(ACHIEVEMENTS) + 3) // 4) * 76 + 20)
         w.bind("<Escape>", lambda e: w.destroy())
 
