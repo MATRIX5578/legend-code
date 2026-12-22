@@ -1,0 +1,23 @@
+name: README screenshots
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pillow
+      - shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
+      - run: python -u tests/shots.py
+      - name: Keep them on a side branch
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "legend-bot"; git config user.email "actions@github.com"
+          mkdir -p /tmp/s && cp -r shots/* /tmp/s/
+          git checkout --orphan shots && git rm -rfq . && cp /tmp/s/* . && git add -A && git commit -qm "Screenshots" && git push -f origin shots

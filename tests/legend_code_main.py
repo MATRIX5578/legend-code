@@ -16584,6 +16584,8 @@ class AppProMixin:
         now = time.time()
         pw["combo"] = pw["combo"] + 1 if now - pw["last"] < 3 else 1
         pw["last"] = now
+        if pw["combo"] in (25, 50) or (pw["combo"] >= 100 and pw["combo"] % 100 == 0):
+            self.stat_event("combo", pw["combo"])
         try:
             bb = t.bbox("insert")
         except tk.TclError:
@@ -16608,8 +16610,6 @@ class AppProMixin:
             col = cols[min(len(cols) - 1, n // 40)]
             pw["lab"].configure(text="%d×" % n, bg=self.theme["bg"], fg=col, font=(self.ui_font.cget("family"), fs(min(34, 14 + n // 8)), "bold"))
             pw["lab"].place(relx=1.0, x=-18, y=10, anchor="ne")
-        if n in (25, 50, 100) or (n > 100 and n % 100 == 0):
-            self.stat_event("combo", n)
         if pw["job"] is None:
             pw["job"] = t.after(16, lambda: self._power_step(ed))
 
