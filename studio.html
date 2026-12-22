@@ -1,0 +1,54 @@
+<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><title>Legend Code Studio</title><style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 "Segoe UI",system-ui,Tahoma,sans-serif;background:#0f1218;color:#ece7da;display:flex;min-height:100vh}
+aside{width:300px;padding:22px;background:#161a22;display:flex;flex-direction:column;gap:14px;overflow:auto;height:100vh;position:sticky;top:0}
+main{flex:1;display:grid;place-items:center;padding:28px;min-width:0}canvas{max-width:100%;max-height:calc(100vh - 56px);border-radius:14px;box-shadow:0 20px 60px #0009}
+h1{font-size:19px;margin:0;color:#f2b84b}label{display:grid;gap:5px;color:#a9a493;font-size:13px}select,input[type=text]{background:#0f1218;color:#ece7da;border:1px solid #2b3141;border-radius:9px;padding:8px 10px;font:inherit}
+input[type=range]{accent-color:#f2b84b}button{border:0;border-radius:11px;padding:12px;font:600 15px inherit;font-family:inherit;cursor:pointer;background:#f2b84b;color:#15120a}button.b{background:#262c39;color:#ece7da}button:disabled{opacity:.5}
+.sw{display:flex;flex-wrap:wrap;gap:8px}.sw i{width:34px;height:34px;border-radius:10px;cursor:pointer;border:2px solid transparent}.sw i.on{border-color:#fff}.row{display:flex;gap:8px;align-items:center;color:#a9a493;font-size:13px}
+#msg{min-height:22px;color:#7ee081;font-size:13px}@media(max-width:800px){body{flex-direction:column}aside{width:100%;height:auto;position:static}}</style></head><body>
+<aside><h1>Code Studio</h1>
+<label><span data-t="shape"></span><select id="ratio"><option value="auto" data-t="fit"></option><option value="16:9">16:9 · YouTube</option><option value="9:16">9:16 · Shorts / TikTok</option><option value="1:1">1:1 · Instagram</option></select></label>
+<label><span data-t="bg"></span><div class="sw" id="sw"></div></label>
+<label><span data-t="title"></span><input type="text" id="title"></label>
+<label><span data-t="size"></span><input type="range" id="size" min="14" max="44" value="24"></label>
+<label><span data-t="pad"></span><input type="range" id="pad" min="20" max="160" value="72"></label>
+<label class="row"><input type="checkbox" id="nums" checked><span data-t="nums"></span></label>
+<label class="row"><input type="checkbox" id="mark" checked><span data-t="mark"></span></label>
+<button id="png" data-t="png"></button><button id="copy" class="b" data-t="copy"></button>
+<label><span data-t="speed"></span><input type="range" id="speed" min="8" max="90" value="32"></label>
+<button id="play" class="b" data-t="play"></button><button id="vid" data-t="vid"></button><div id="msg"></div></aside>
+<main><canvas id="c"></canvas></main><script>
+const D={"lines": [[["def", "#b99cf7"], [" ", "#d7dce6"], ["letter", "#7fb2ff"], ["(score):", "#d7dce6"]], [["    ", "#d7dce6"], ["if", "#b99cf7"], [" score >= ", "#d7dce6"], ["90", "#ff9f7a"], [":", "#d7dce6"]], [["        ", "#d7dce6"], ["return", "#b99cf7"], [" ", "#d7dce6"], ["\"A\"", "#a3d38b"]], [["    ", "#d7dce6"], ["elif", "#b99cf7"], [" score >= ", "#d7dce6"], ["80", "#ff9f7a"], [":", "#d7dce6"]], [["        ", "#d7dce6"], ["return", "#b99cf7"], [" ", "#d7dce6"], ["\"B\"", "#a3d38b"]], [["    ", "#d7dce6"], ["return", "#b99cf7"], [" ", "#d7dce6"], ["\"C\"", "#a3d38b"]]], "title": "grades.py", "bg": "#161a22", "fg": "#d7dce6", "muted": "#7d8799", "dim": "#50545d", "accent": "#f2b84b"},T={"shape": "Size", "fit": "Fits the code", "bg": "Background", "title": "Title", "size": "Text size", "pad": "Space around", "nums": "Line numbers", "mark": "Show “made with Legend Code”", "png": "Save picture (PNG)", "copy": "Copy picture", "speed": "Typing speed", "play": "Preview typing", "vid": "Record video", "saved": "Saved in your Downloads", "copied": "Copied - paste it anywhere", "rec": "Recording… keep this tab open", "novid": "This browser can't record. Use Chrome or Edge."};document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t]);
+const $=i=>document.getElementById(i),cv=$("c"),x=cv.getContext("2d");
+const BG=[["#f2b84b","#e5533d"],["#7f5af0","#2cb1ff"],["#0ea5a4","#1e3a8a"],["#ff6b9a","#7c3aed"],["#111827","#374151"],["#d9f99d","#16a34a"],["#f8fafc","#cbd5e1"],[D.accent,D.bg]];let bg=0;
+BG.forEach((g,i)=>{const e=document.createElement("i");e.style.background=`linear-gradient(135deg,${g[0]},${g[1]})`;if(!i)e.className="on";e.onclick=()=>{bg=i;[...$("sw").children].forEach((q,k)=>q.className=k==i?"on":"");draw()};$("sw").append(e)});
+$("title").value=D.title;const total=D.lines.reduce((n,l)=>n+l.reduce((a,p)=>a+[...p[0]].length,0)+1,0);
+function rr(a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
+function draw(upto=1e9,caret=false){const fs=+$("size").value,pad=+$("pad").value,lh=fs*1.6,nums=$("nums").checked,F=`${fs}px "Cascadia Code","JetBrains Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace`;
+x.font=F;const cw=x.measureText("0").width,gut=nums?cw*(String(D.lines.length).length+2):0;let mw=260;D.lines.forEach(l=>mw=Math.max(mw,x.measureText(l.map(p=>p[0]).join("")).width));
+const bar=fs*2.1,ip=fs*1.3;let bw=mw+gut+ip*2,bh=D.lines.length*lh+bar+ip*1.5;let W,H,k=1;const r=$("ratio").value;
+if(r=="auto"){W=bw+pad*2;H=bh+pad*2}else{const[a,b]=r.split(":").map(Number);const base=1080;[W,H]=a>=b?[base*a/b,base]:[base,base*b/a];const minW=(W-pad*2);k=Math.min(minW/bw,2.2);}
+W=Math.round(W/2)*2;H=Math.round(H/2)*2;if(cv.width!=W||cv.height!=H){cv.width=W;cv.height=H}
+const g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,BG[bg][0]);g.addColorStop(1,BG[bg][1]);x.setTransform(1,0,0,1,0,0);x.fillStyle=g;x.fillRect(0,0,W,H);
+// where the typing is
+let left=upto,cl=0,cc=0;for(let i=0;i<D.lines.length;i++){const n=D.lines[i].reduce((a,p)=>a+[...p[0]].length,0);cl=i;if(left<=n){cc=left;break}left-=n+1;cc=n}
+let vis=bh;if(r!="auto")vis=Math.min(bh,(H-pad*2)/k);const room=vis-bar-ip*1.5;let sc=0;if(D.lines.length*lh>room){sc=upto>=1e9?0:Math.max(0,Math.min(D.lines.length*lh-room,(cl+1)*lh-room*.7))}
+x.translate((W-bw*k)/2,(H-vis*k)/2);x.scale(k,k);x.shadowColor="#0008";x.shadowBlur=50;x.shadowOffsetY=22;x.fillStyle=D.bg;rr(0,0,bw,vis,fs*.7);x.fill();x.shadowColor="transparent";x.shadowBlur=0;x.shadowOffsetY=0;
+["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{x.fillStyle=c;x.beginPath();x.arc(ip+i*fs*.95,bar*.52,fs*.27,0,7);x.fill()});
+x.fillStyle=D.muted;x.font=`${fs*.72}px "Segoe UI",system-ui,Tahoma,sans-serif`;x.textAlign="center";x.textBaseline="middle";x.fillText($("title").value,bw/2,bar*.54);
+x.save();x.beginPath();x.rect(0,bar,bw,vis-bar);x.clip();x.textAlign="left";x.direction="ltr";x.textBaseline="alphabetic";x.font=F;let seen=0;
+for(let i=0;i<D.lines.length;i++){const y=bar+ip*.4+i*lh+fs-sc;if(seen>upto)break;if(nums){x.fillStyle=D.dim;x.textAlign="right";x.fillText(i+1,ip+gut-cw*1.4,y);x.textAlign="left"}
+let px=ip+gut;for(const[t,c]of D.lines[i]){const ch=[...t],m=Math.min(ch.length,Math.max(0,upto-seen));if(m>0){const s=ch.slice(0,m).join("");x.fillStyle=c;x.fillText(s,px,y);px+=x.measureText(s).width}seen+=ch.length}
+if(caret&&i==cl){x.fillStyle=D.accent;x.fillRect(px+1,y-fs*.95,Math.max(2,fs*.1),fs*1.2)}seen++}
+x.restore();x.setTransform(1,0,0,1,0,0);if($("mark").checked){const s=Math.max(15,W*.0135);x.font=`600 ${s}px "Segoe UI",system-ui,sans-serif`;x.textAlign="center";x.fillStyle="#ffffffcc";x.shadowColor="#0006";x.shadowBlur=6;x.fillText("made with Legend Code",W/2,H-Math.max(16,pad*.32));x.shadowBlur=0;x.shadowColor="transparent"}}
+const save=(b,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};const msg=t=>$("msg").textContent=t;
+const name=()=>(($("title").value||"code").replace(/[\\/:*?"<>|]/g,"_"));
+["ratio","title","size","pad","nums","mark"].forEach(i=>$(i).oninput=()=>draw());
+$("png").onclick=()=>{draw();cv.toBlob(b=>{save(b,name()+".png");msg(T.saved)})};
+$("copy").onclick=()=>{draw();cv.toBlob(async b=>{try{await navigator.clipboard.write([new ClipboardItem({"image/png":b})]);msg(T.copied)}catch(e){save(b,name()+".png");msg(T.saved)}})};
+let busy=false;function type(done){busy=true;$("vid").disabled=$("play").disabled=true;const t0=performance.now(),cps=+$("speed").value;(function f(t){const n=Math.max(0,(t-t0)/1000-.4)*cps;draw(Math.min(n,total),Math.floor(t/450)%2==0||n<total);
+if(n<total+cps*1.6)requestAnimationFrame(f);else{draw();busy=false;$("vid").disabled=$("play").disabled=false;done&&done()}})(t0)}
+$("play").onclick=()=>busy||type();
+$("vid").onclick=()=>{if(busy)return;if(!window.MediaRecorder||!cv.captureStream)return msg(T.novid);draw(0);const kinds=["video/mp4;codecs=avc1.640033","video/mp4","video/webm;codecs=vp9","video/webm"],k=kinds.find(q=>MediaRecorder.isTypeSupported(q));
+const rec=new MediaRecorder(cv.captureStream(60),{mimeType:k,videoBitsPerSecond:14e6}),parts=[];rec.ondataavailable=e=>e.data.size&&parts.push(e.data);rec.onstop=()=>{save(new Blob(parts,{type:k}),name()+(k.includes("mp4")?".mp4":".webm"));msg(T.saved)};msg(T.rec);rec.start(250);type(()=>setTimeout(()=>rec.stop(),150))};
+document.fonts.ready.then(()=>draw());draw();</script></body></html>
