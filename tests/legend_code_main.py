@@ -5630,7 +5630,7 @@ class Editor(tk.Frame):
                 n = max(4, int(len(msg) * (room - 26) / max(1, f.measure(msg))))
                 msg = msg[:n] + "…"
             lb.configure(text=visual(msg), font=f, fg=col, bg=mix(th["bg"], col, .13))
-            lb.place(x=x, y=y + 1, height=max(14, h - 2))
+            lb.place(x=x, y=y + 1, height=max(14, h - 2), bordermode="outside")     # Text adds its padding to children otherwise
             lb._line = None
         for lb in self._lens_pool[len(want):]:
             lb.place_forget()
@@ -12463,11 +12463,11 @@ class RoomSession:
                 lb.place_forget()
                 continue
             bar.configure(height=max(10, bb[3]))
-            bar.place(x=bb[0], y=bb[1])
+            bar.place(x=bb[0], y=bb[1], bordermode="outside")
             if now - seen[uid][1] < 2.5:                 # just moved: show who it is, above the line (or below it on the top line)
                 h = lb.winfo_reqheight()
                 y = bb[1] - h if bb[1] >= h else bb[1] + bb[3]
-                lb.place(x=bb[0] + 3, y=y)
+                lb.place(x=bb[0] + 3, y=y, bordermode="outside")
             else:
                 lb.place_forget()
         for uid in list(marks):
@@ -16623,7 +16623,7 @@ class AppProMixin:
                     pw["free"].append(p[0])
                     pw["live"].remove(p)
                 else:
-                    p[0].place(x=int(p[1]), y=int(p[2]))
+                    p[0].place(x=int(p[1]), y=int(p[2]), bordermode="outside")
             gone = time.time() - pw["last"] > 3
             if gone and pw["lab"] is not None:
                 pw["lab"].place_forget()

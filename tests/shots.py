@@ -61,7 +61,7 @@ st["langs"].update(python=210000, cpp=90000, html=30000, js=22000); st["n"].upda
 app.cfg["power_mode"] = True; ed.goto(9, 30); ed.text.focus_force(); pump(.5)
 for i in range(130): app.power_hit(ed); app.root.update(); time.sleep(.012)
 shot("power"); app.cfg["power_mode"] = False
-app.switch_to(ed); ed.text.tag_add("sel", "12.0", "17.end"); g["webbrowser"].open = lambda u: None; app.open_studio(); shutil.copy(H + "/.legend_studio/studio.html", "shots/studio.html")
+app.switch_to(ed); ed.text.tag_add("sel", "12.0", "17.end"); g["webbrowser"].open = lambda u: None; app.open_studio(); ed.text.tag_remove("sel", "1.0", "end"); shutil.copy(H + "/.legend_studio/studio.html", "shots/studio.html")
 g["set_lang"]({"ui_lang": "ar"}); app.cfg["ui_lang"] = "ar"
 app._whats_new(True); pump(1.5); shot("ar_news"); app._esc(); pump(6); app.show_home(); pump(2); shot("ar_home")
 x = g["XRayWindow"](app, g["XRAY_SAMPLES"][0][2], "sort.py"); x.w.geometry("1360x820+200+80"); pump(9, lambda: x.res); x.go(41); pump(1); shot("ar_xray", x.w); x.w.destroy()
